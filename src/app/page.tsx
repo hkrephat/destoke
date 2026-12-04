@@ -5,8 +5,9 @@ import { Plus, Search } from "lucide-react";
 import { PostItem } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
+import { CreatePostModal } from "@/components/feed/CreatePostModal";
 
-const SAMPLE_POSTS: PostItem[] = [
+const INITIAL_POSTS: PostItem[] = [
   {
     id: "1",
     type: "job",
@@ -41,8 +42,14 @@ export default function DestokeHome() {
   const [activeNav, setActiveNav] = useState("feed");
   const [filter, setFilter] = useState<"all" | "job" | "showcase">("all");
   const [query, setQuery] = useState("");
+  const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const visiblePosts = SAMPLE_POSTS.filter((p) => {
+  const handleAddPost = (newPost: PostItem) => {
+    setPosts((prev) => [newPost, ...prev]);
+  };
+
+  const visiblePosts = posts.filter((p) => {
     const matchesTab = filter === "all" || p.type === filter;
     const matchesQuery =
       p.title.toLowerCase().includes(query.toLowerCase()) ||
@@ -63,7 +70,10 @@ export default function DestokeHome() {
             <span className="font-medium text-slate-100 capitalize">{activeNav}</span>
           </div>
 
-          <button className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors">
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+          >
             <Plus className="w-3.5 h-3.5" />
             <span>New Post</span>
           </button>
@@ -84,8 +94,8 @@ export default function DestokeHome() {
                     key={tab.id}
                     onClick={() => setFilter(tab.id as "all" | "job" | "showcase")}
                     className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
-                      ? "bg-[#171B26] text-slate-100"
-                      : "text-slate-400 hover:text-slate-200"
+                        ? "bg-[#171B26] text-slate-100"
+                        : "text-slate-400 hover:text-slate-200"
                       }`}
                   >
                     {tab.label}
@@ -107,13 +117,23 @@ export default function DestokeHome() {
 
             {/* Cards */}
             <div className="space-y-4">
-              {visiblePosts.map((post) => (
-                <FeedCard key={post.id} post={post} />
-              ))}
+              {visiblePosts.length > 0 ? (
+                visiblePosts.map((post) => <FeedCard key={post.id} post={post} />)
+              ) : (
+                <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-400">
+                  No posts match your current filter or search.
+                </div>
+              )}
             </div>
           </div>
         </div>
       </main>
+
+      <CreatePostModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onCreatePost={handleAddPost}
+      />
     </div>
   );
 }
