@@ -1,14 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Search } from "lucide-react";
-import { PostItem } from "@/types/destoke";
+import { MessageSquare, Plus, Search } from "lucide-react";
+import { PostItem, UserRole } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
 import { ApplyModal } from "@/components/feed/ApplyModal";
 import { ProjectServerView } from "@/components/workspace/ProjectServerView";
 import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
+import {
+  InboxDrawerPanel,
+  ChatThreadItem,
+} from "@/components/inbox/InboxDrawerPanel";
 
 const INITIAL_POSTS: PostItem[] = [
   {
@@ -41,14 +45,62 @@ const INITIAL_POSTS: PostItem[] = [
   },
 ];
 
+const INITIAL_THREADS: ChatThreadItem[] = [
+  {
+    id: "t-1",
+    name: "Maya Chen",
+    role: "DESIGNER",
+    topic: "Orbit Dashboard Handoff",
+    unread: true,
+    messages: [
+      {
+        id: "msg-1",
+        sender: "Maya Chen",
+        role: "DESIGNER",
+        time: "12:45",
+        text: "Hey Arif, the dark UI spacing tokens for Orbit are ready.",
+      },
+    ],
+  },
+  {
+    id: "t-2",
+    name: "Alex Morgan",
+    role: "CLIENT",
+    topic: "Local Marketplace MVP",
+    messages: [
+      {
+        id: "msg-2",
+        sender: "Alex Morgan",
+        role: "CLIENT",
+        time: "11:20",
+        text: "Core buyer/seller flow is mapped out. Ready when you are.",
+      },
+    ],
+  },
+];
+
+function getNowTime() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(
+    now.getMinutes()
+  ).padStart(2, "0")}`;
+}
+
 export default function DestokeHome() {
   const [activeNav, setActiveNav] = useState("feed");
+  const [isChatListOpen, setIsChatListOpen] = useState(false);
+
   const [filter, setFilter] = useState<"all" | "job" | "showcase">("all");
   const [query, setQuery] = useState("");
   const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
   const [appliedPostIds, setAppliedPostIds] = useState<string[]>([]);
+
+  const [threads, setThreads] = useState<ChatThreadItem[]>(INITIAL_THREADS);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(
+    INITIAL_THREADS[0]?.id ?? null
+  );
 
   const isFeedMode = activeNav === "feed" || activeNav === "jobs";
   const isProfileMode = activeNav === "profile";
@@ -57,8 +109,77 @@ export default function DestokeHome() {
     setPosts((prev) => [newPost, ...prev]);
   };
 
-  const handleApplicationSubmit = ({ postId }: { postId: string }) => {
-    setAppliedPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]));
+  const handleApplicationSubmit = (payload: {
+    postId: string;
+    senderName: string;
+    senderRole: UserRole;
+    note: string;
+    portfolioUrl: string;
+  }) => {
+    setAppliedPostIds((prev) =>
+      prev.includes(payload.postId) ? prev : [...prev, payload.postId]
+    );
+
+    const targetPost = posts.find((p) => p.id === payload.postId);
+    if (!targetPost) return;
+
+    const text = payload.portfolioUrl
+      ? `${payload.note}\nLink: ${payload.portfolioUrl}`
+      : payload.note;
+
+    const newMsg = {
+      id: `msg-${Date.now()}`,
+      sender: payload.senderName,
+      role: payload.senderRole,
+      time: getNowTime(),
+      text,
+      isSelf: true,
+    };
+
+    setThreads((prev) => {
+      const existing = prev.find((t) => t.name === targetPost.author);
+      if (existing) {
+        setActiveThreadId(existing.id);
+        return prev.map((t) =>
+          t.id === existing.id ? { ...t, messages: [...t.messages, newMsg] } : t
+        );
+      }
+      const newId = `thread-${Date.now()}`;
+      setActiveThreadId(newId);
+      return [
+        {
+          id: newId,
+          name: targetPost.author,
+          role: targetPost.role,
+          topic: targetPost.title,
+          messages: [newMsg],
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  const handleSendMessage = (threadId: string, text: string) => {
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId
+          ? {
+            ...t,
+            messages: [
+              ...t.messages,
+              {
+                id: `reply-${Date.now()}`,
+                sender: "Arif Rahman",
+                role: "DEV",
+                time: getNowTime(),
+                text,
+                isSelf: true,
+              },
+            ],
+          }
+          : t
+      )
+    );
   };
 
   const visiblePosts = posts.filter((p) => {
@@ -70,6 +191,8 @@ export default function DestokeHome() {
     return matchesNav && matchesTab && matchesQuery;
   });
 
+  const unreadCount = threads.filter((t) => t.unread).length;
+
   return (
     <div className="h-screen w-full bg-[#0A0C10] text-slate-100 flex overflow-hidden">
       <ServerRail activeNav={activeNav} onSelectNav={setActiveNav} />
@@ -80,7 +203,9 @@ export default function DestokeHome() {
             <div className="flex items-center gap-2 text-xs">
               <span className="text-slate-500">Destoke</span>
               <span className="text-slate-600">/</span>
-              <span className="font-medium text-slate-100 capitalize">{activeNav}</span>
+              <span className="font-medium text-slate-100 capitalize">
+                {activeNav}
+              </span>
             </div>
 
             <button
@@ -103,7 +228,9 @@ export default function DestokeHome() {
                   ].map((tab) => (
                     <button
                       key={tab.id}
-                      onClick={() => setFilter(tab.id as "all" | "job" | "showcase")}
+                      onClick={() =>
+                        setFilter(tab.id as "all" | "job" | "showcase")
+                      }
                       className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
                         ? "bg-[#171B26] text-slate-100"
                         : "text-slate-400 hover:text-slate-200"
@@ -164,6 +291,33 @@ export default function DestokeHome() {
         onClose={() => setSelectedPost(null)}
         onSubmitApplication={handleApplicationSubmit}
       />
+
+      {isChatListOpen && (
+        <InboxDrawerPanel
+          threads={threads}
+          activeThreadId={activeThreadId}
+          onSelectThread={setActiveThreadId}
+          onSendMessage={handleSendMessage}
+          onClose={() => setIsChatListOpen(false)}
+        />
+      )}
+
+      {/* Bottom-Right Inbox Icon */}
+      <button
+        onClick={() => {
+          setThreads((prev) => prev.map((t) => ({ ...t, unread: false })));
+          setIsChatListOpen((prev) => !prev);
+        }}
+        title="Chats & Inbox"
+        className="fixed bottom-4 right-4 z-40 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors"
+      >
+        <MessageSquare className="w-4 h-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#6366F1] text-[10px] font-mono text-white flex items-center justify-center">
+            {unreadCount}
+          </span>
+        )}
+      </button>
     </div>
   );
 }
