@@ -6,6 +6,8 @@ import { PostItem } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
+import { ProjectServerView } from "@/components/workspace/ProjectServerView";
+import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
 
 const INITIAL_POSTS: PostItem[] = [
   {
@@ -45,89 +47,97 @@ export default function DestokeHome() {
   const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
+  const isFeedMode = activeNav === "feed" || activeNav === "jobs";
+  const isProfileMode = activeNav === "profile";
+
   const handleAddPost = (newPost: PostItem) => {
     setPosts((prev) => [newPost, ...prev]);
   };
 
   const visiblePosts = posts.filter((p) => {
+    const matchesNav = activeNav !== "jobs" || p.type === "job";
     const matchesTab = filter === "all" || p.type === filter;
     const matchesQuery =
       p.title.toLowerCase().includes(query.toLowerCase()) ||
       p.stack.some((s) => s.toLowerCase().includes(query.toLowerCase()));
-    return matchesTab && matchesQuery;
+    return matchesNav && matchesTab && matchesQuery;
   });
 
   return (
     <div className="h-screen w-full bg-[#0A0C10] text-slate-100 flex overflow-hidden">
       <ServerRail activeNav={activeNav} onSelectNav={setActiveNav} />
 
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top Bar */}
-        <header className="h-12 px-6 border-b border-[#222736] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-500">Destoke</span>
-            <span className="text-slate-600">/</span>
-            <span className="font-medium text-slate-100 capitalize">{activeNav}</span>
-          </div>
+      {isFeedMode && (
+        <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <header className="h-12 px-6 border-b border-[#222736] flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500">Destoke</span>
+              <span className="text-slate-600">/</span>
+              <span className="font-medium text-slate-100 capitalize">{activeNav}</span>
+            </div>
 
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Post</span>
-          </button>
-        </header>
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Post</span>
+            </button>
+          </header>
 
-        {/* Workspace Feed */}
-        <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto">
-            {/* Filter & Search Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-              <div className="flex items-center gap-1 bg-[#11141C] border border-[#222736] p-1 rounded-lg w-fit">
-                {[
-                  { id: "all", label: "All Posts" },
-                  { id: "job", label: "Hiring" },
-                  { id: "showcase", label: "Showcase" },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setFilter(tab.id as "all" | "job" | "showcase")}
-                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
+          <div className="flex-1 overflow-y-auto p-6">
+            <div className="max-w-4xl mx-auto">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                <div className="flex items-center gap-1 bg-[#11141C] border border-[#222736] p-1 rounded-lg w-fit">
+                  {[
+                    { id: "all", label: "All Posts" },
+                    { id: "job", label: "Hiring" },
+                    { id: "showcase", label: "Showcase" },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setFilter(tab.id as "all" | "job" | "showcase")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
                         ? "bg-[#171B26] text-slate-100"
                         : "text-slate-400 hover:text-slate-200"
-                      }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#11141C] border border-[#222736] focus-within:border-[#6366F1] w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-500" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search stack or title..."
-                  className="bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none w-full"
-                />
-              </div>
-            </div>
-
-            {/* Cards */}
-            <div className="space-y-4">
-              {visiblePosts.length > 0 ? (
-                visiblePosts.map((post) => <FeedCard key={post.id} post={post} />)
-              ) : (
-                <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-400">
-                  No posts match your current filter or search.
+                        }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
-              )}
+
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#11141C] border border-[#222736] focus-within:border-[#6366F1] w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-500" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search stack or title..."
+                    className="bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {visiblePosts.length > 0 ? (
+                  visiblePosts.map((post) => <FeedCard key={post.id} post={post} />)
+                ) : (
+                  <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-400">
+                    No posts match your current filter or search.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </main>
+        </main>
+      )}
+
+      {isProfileMode && <ProfileBentoView />}
+
+      {!isFeedMode && !isProfileMode && (
+        <ProjectServerView serverName={activeNav.replace("-", " ")} />
+      )}
 
       <CreatePostModal
         isOpen={isModalOpen}
