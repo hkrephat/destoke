@@ -6,6 +6,7 @@ import { PostItem } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
+import { ApplyModal } from "@/components/feed/ApplyModal";
 import { ProjectServerView } from "@/components/workspace/ProjectServerView";
 import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
 
@@ -46,12 +47,18 @@ export default function DestokeHome() {
   const [query, setQuery] = useState("");
   const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
+  const [appliedPostIds, setAppliedPostIds] = useState<string[]>([]);
 
   const isFeedMode = activeNav === "feed" || activeNav === "jobs";
   const isProfileMode = activeNav === "profile";
 
   const handleAddPost = (newPost: PostItem) => {
     setPosts((prev) => [newPost, ...prev]);
+  };
+
+  const handleApplicationSubmit = ({ postId }: { postId: string }) => {
+    setAppliedPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]));
   };
 
   const visiblePosts = posts.filter((p) => {
@@ -121,7 +128,14 @@ export default function DestokeHome() {
 
               <div className="space-y-4">
                 {visiblePosts.length > 0 ? (
-                  visiblePosts.map((post) => <FeedCard key={post.id} post={post} />)
+                  visiblePosts.map((post) => (
+                    <FeedCard
+                      key={post.id}
+                      post={post}
+                      onApply={setSelectedPost}
+                      hasApplied={appliedPostIds.includes(post.id)}
+                    />
+                  ))
                 ) : (
                   <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-400">
                     No posts match your current filter or search.
@@ -143,6 +157,12 @@ export default function DestokeHome() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onCreatePost={handleAddPost}
+      />
+
+      <ApplyModal
+        post={selectedPost}
+        onClose={() => setSelectedPost(null)}
+        onSubmitApplication={handleApplicationSubmit}
       />
     </div>
   );

@@ -2,7 +2,13 @@ import { ArrowRight, ArrowUpRight, CheckCircle2, MessageSquare } from "lucide-re
 import { PostItem } from "@/types/destoke";
 import { RoleBadge } from "@/components/shared/RoleBadge";
 
-export function FeedCard({ post }: { post: PostItem }) {
+interface FeedCardProps {
+    post: PostItem;
+    onApply?: (post: PostItem) => void;
+    hasApplied?: boolean;
+}
+
+export function FeedCard({ post, onApply, hasApplied }: FeedCardProps) {
     const isJob = post.type === "job";
 
     return (
@@ -86,8 +92,16 @@ export function FeedCard({ post }: { post: PostItem }) {
                             <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
                     )}
-                    <button className="px-3.5 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors">
-                        {isJob ? (
+                    <button
+                        onClick={() => onApply?.(post)}
+                        className={`px-3.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${hasApplied
+                                ? "bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30"
+                                : "bg-[#6366F1] hover:bg-[#5558E6] text-white"
+                            }`}
+                    >
+                        {hasApplied ? (
+                            <span>Sent ✓</span>
+                        ) : isJob ? (
                             <>
                                 <span>Apply</span>
                                 <ArrowRight className="w-3.5 h-3.5" />
