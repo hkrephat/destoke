@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { MessageSquare, Plus, Search } from "lucide-react";
-import { ChatThreadItem, PostItem, UserRole } from "@/types/destoke";
+import { useEffect, useRef, useState } from "react";
+import { LogIn, LogOut, MessageSquare, Plus, Search, UserPlus } from "lucide-react";
+import { ChatThreadItem, PostItem, ServerMember, UserRole } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
@@ -10,6 +10,13 @@ import { ApplyModal } from "@/components/feed/ApplyModal";
 import { ProjectServerView } from "@/components/workspace/ProjectServerView";
 import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
 import { InboxDrawerPanel } from "@/components/inbox/InboxDrawerPanel";
+import { AuthModal } from "@/components/auth/AuthModal";
+import { ProfileSetupModal } from "@/components/auth/ProfileSetupModal";
+import {
+  AuthenticatedProfile,
+  logoutUser,
+  subscribeToAuthProfile,
+} from "@/services/authService";
 import {
   markThreadRead,
   sendRealtimeDirectMessage,
@@ -52,6 +59,18 @@ export default function DestokeHome() {
   const [activeNav, setActiveNav] = useState("feed");
   const [isChatListOpen, setIsChatListOpen] = useState(false);
 
+  const [currentUser, setCurrentUser] = useState<AuthenticatedProfile | null>(
+    null
+  );
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<"login" | "signup">(
+    "login"
+  );
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const pendingAuthActionRef = useRef<(() => Promise<void> | void) | null>(
+    null
+  );
+
   const [filter, setFilter] = useState<"all" | "job" | "showcase">("all");
   const [query, setQuery] = useState("");
   const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
@@ -64,6 +83,21 @@ export default function DestokeHome() {
   const [isSendingMsg, setIsSendingMsg] = useState(false);
 
   useEffect(() => {
+    const unsubAuth = subscribeToAuthProfile((profile) => {
+      setCurrentUser(profile);
+      if (profile?.needsProfileSetup) {
+        setSetupModalOpen(true);
+      }
+      if (profile && pendingAuthActionRef.current) {
+        const action = pendingAuthActionRef.current;
+        pendingAuthActionRef.current = null;
+        void action();
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = subscribeToThreads((liveThreads) => {
       setThreads(liveThreads);
       setActiveThreadId((prev) => prev || liveThreads[0]?.id || null);
@@ -73,6 +107,29 @@ export default function DestokeHome() {
 
   const isFeedMode = activeNav === "feed" || activeNav === "jobs";
   const isProfileMode = activeNav === "profile";
+
+  const requireAuth = (
+    action: () => Promise<void> | void,
+    mode: "login" | "signup" = "login"
+  ) => {
+    if (currentUser) {
+      void action();
+      return;
+    }
+    pendingAuthActionRef.current = action;
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  };
+
+  const openAuth = (mode: "login" | "signup") => {
+    pendingAuthActionRef.current = null;
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  };
+
+  const handleLogout = async () => {
+    await logoutUser();
+  };
 
   const handleAddPost = (newPost: PostItem) => {
     setPosts((prev) => [newPost, ...prev]);
@@ -85,46 +142,53 @@ export default function DestokeHome() {
     note: string;
     portfolioUrl: string;
   }) => {
-    setAppliedPostIds((prev) =>
-      prev.includes(payload.postId) ? prev : [...prev, payload.postId]
-    );
+    const runApply = async () => {
+      setAppliedPostIds((prev) =>
+        prev.includes(payload.postId) ? prev : [...prev, payload.postId]
+      );
 
-    const targetPost = posts.find((p) => p.id === payload.postId);
-    if (!targetPost) return;
+      const targetPost = posts.find((p) => p.id === payload.postId);
+      if (!targetPost) return;
 
-    const text = payload.portfolioUrl
-      ? `${payload.note}\nLink: ${payload.portfolioUrl}`
-      : payload.note;
+      const text = payload.portfolioUrl
+        ? `${payload.note}\nLink: ${payload.portfolioUrl}`
+        : payload.note;
 
-    setIsSendingMsg(true);
-    try {
-      const threadId = await sendRealtimeDirectMessage({
-        recipientName: targetPost.author,
-        recipientRole: targetPost.role,
-        topic: targetPost.title,
-        senderName: payload.senderName,
-        senderRole: payload.senderRole,
-        text,
-      });
-      setActiveThreadId(threadId);
-    } finally {
-      setIsSendingMsg(false);
-    }
+      setIsSendingMsg(true);
+      try {
+        const threadId = await sendRealtimeDirectMessage({
+          recipientName: targetPost.author,
+          recipientRole: targetPost.role,
+          topic: targetPost.title,
+          senderName: currentUser?.name || payload.senderName,
+          senderRole: currentUser?.role || payload.senderRole,
+          text,
+        });
+        setActiveThreadId(threadId);
+      } finally {
+        setIsSendingMsg(false);
+      }
+    };
+
+    requireAuth(runApply, "login");
   };
 
   const handleSendMessage = async (threadId: string, text: string) => {
-    setIsSendingMsg(true);
-    try {
-      await sendRealtimeMessage({
-        threadId,
-        sender: "Arif Rahman",
-        role: "DEV",
-        text,
-        isSelf: true,
-      });
-    } finally {
-      setIsSendingMsg(false);
-    }
+    requireAuth(async () => {
+      if (!currentUser) return;
+      setIsSendingMsg(true);
+      try {
+        await sendRealtimeMessage({
+          threadId,
+          sender: currentUser.name,
+          role: currentUser.role,
+          text,
+          isSelf: true,
+        });
+      } finally {
+        setIsSendingMsg(false);
+      }
+    }, "login");
   };
 
   const handleStartNewChat = async (payload: {
@@ -133,14 +197,34 @@ export default function DestokeHome() {
     topic: string;
     text: string;
   }): Promise<string | null> => {
+    if (!currentUser) {
+      requireAuth(async () => {
+        setIsSendingMsg(true);
+        try {
+          const threadId = await sendRealtimeDirectMessage({
+            recipientName: payload.recipientName,
+            recipientRole: payload.recipientRole,
+            topic: payload.topic,
+            senderName: payload.recipientName,
+            senderRole: "DEV",
+            text: payload.text,
+          });
+          setActiveThreadId(threadId);
+        } finally {
+          setIsSendingMsg(false);
+        }
+      }, "login");
+      return null;
+    }
+
     setIsSendingMsg(true);
     try {
       const threadId = await sendRealtimeDirectMessage({
         recipientName: payload.recipientName,
         recipientRole: payload.recipientRole,
         topic: payload.topic,
-        senderName: "Arif Rahman",
-        senderRole: "DEV",
+        senderName: currentUser.name,
+        senderRole: currentUser.role,
         text: payload.text,
       });
       setActiveThreadId(threadId);
@@ -148,6 +232,16 @@ export default function DestokeHome() {
     } finally {
       setIsSendingMsg(false);
     }
+  };
+
+  const handleDirectMessageMember = (member: ServerMember) => {
+    const existing = threads.find(
+      (t) => t.name.toLowerCase() === member.name.toLowerCase()
+    );
+    if (existing) {
+      setActiveThreadId(existing.id);
+    }
+    setIsChatListOpen(true);
   };
 
   const handleSelectThread = async (threadId: string) => {
@@ -181,14 +275,55 @@ export default function DestokeHome() {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Post</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {currentUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav("profile")}
+                    className="text-xs text-slate-300 hover:text-white hidden sm:inline"
+                  >
+                    {currentUser.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Log Out</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openAuth("login")}
+                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Log In</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuth("signup")}
+                    className="px-2.5 py-1.5 rounded-md bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Sign Up</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Post</span>
+              </button>
+            </div>
           </header>
 
           <div className="flex-1 overflow-y-auto p-6">
@@ -249,12 +384,22 @@ export default function DestokeHome() {
         </main>
       )}
 
-      {isProfileMode && <ProfileBentoView />}
+      {isProfileMode && (
+        <ProfileBentoView
+          profile={currentUser}
+          onEditProfile={() => setSetupModalOpen(true)}
+          onOpenAuth={openAuth}
+          onProfileUpdated={setCurrentUser}
+        />
+      )}
 
       {!isFeedMode && !isProfileMode && (
         <ProjectServerView
           serverName={activeNav.replace("-", " ")}
+          currentUserName={currentUser?.name}
+          currentUserRole={currentUser?.role}
           onOpenProfile={() => setActiveNav("profile")}
+          onDirectMessageMember={handleDirectMessageMember}
         />
       )}
 
@@ -268,6 +413,32 @@ export default function DestokeHome() {
         post={selectedPost}
         onClose={() => setSelectedPost(null)}
         onSubmitApplication={handleApplicationSubmit}
+      />
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => {
+          pendingAuthActionRef.current = null;
+          setAuthModalOpen(false);
+        }}
+        onSuccess={(profile) => {
+          setCurrentUser(profile);
+          setAuthModalOpen(false);
+          if (profile.needsProfileSetup) {
+            setSetupModalOpen(true);
+          }
+        }}
+      />
+
+      <ProfileSetupModal
+        isOpen={setupModalOpen}
+        profile={currentUser}
+        onClose={() => setSetupModalOpen(false)}
+        onSaved={(updated) => {
+          setCurrentUser(updated);
+          setActiveNav("profile");
+        }}
       />
 
       {isChatListOpen && (

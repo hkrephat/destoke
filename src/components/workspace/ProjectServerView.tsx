@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
     Hash,
     Mic,
@@ -11,12 +11,23 @@ import {
     Volume2,
 } from "lucide-react";
 import {
+    addDoc,
+    collection,
+    getDocs,
+    onSnapshot,
+    serverTimestamp,
+    Timestamp,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import {
     ServerChannel,
     ServerChatMessage,
     ServerMember,
+    UserRole,
 } from "@/types/destoke";
 import { RoleBadge } from "@/components/shared/RoleBadge";
 import { ServerMembersPanel } from "@/components/workspace/ServerMembersPanel";
+import { subscribeToLiveMembers } from "@/services/authService";
 
 const CHANNELS: ServerChannel[] = [
     { id: "general", name: "general", type: "text" },
@@ -25,111 +36,167 @@ const CHANNELS: ServerChannel[] = [
     { id: "critique-room", name: "Design Critique", type: "voice", isLive: true },
 ];
 
-const INITIAL_MESSAGES: Record<string, ServerChatMessage[]> = {
-    general: [
-        {
-            id: "g1",
-            author: "Alex Morgan",
-            role: "CLIENT",
-            timestamp: "12:15",
-            content: "Welcome to the workspace. Drop quick updates or blockers here.",
-        },
-        {
-            id: "g2",
-            author: "Maya Chen",
-            role: "DESIGNER",
-            timestamp: "12:22",
-            content: "Added the dark card layout tokens and spacing rules for the build.",
-        },
-    ],
-    "ui-specs": [
-        {
-            id: "u1",
-            author: "Maya Chen",
-            role: "DESIGNER",
-            timestamp: "12:40",
-            content: "Surface tokens set to #0A0C10, #11141C, and #222736 borders.",
-        },
-    ],
-    "backend-api": [
-        {
-            id: "b1",
-            author: "Arif Rahman",
-            role: "DEV",
-            timestamp: "12:55",
-            content: "Modular state & message types structured for clean API wiring later.",
-        },
-    ],
-    "critique-room": [
-        {
-            id: "m1",
-            author: "Maya Chen",
-            role: "DESIGNER",
-            timestamp: "13:02",
-            content: "Updated the dashboard card grid and spacing tokens for the handoff.",
-        },
-    ],
-};
-
-const INITIAL_MEMBERS: ServerMember[] = [
-    {
-        id: "mem-1",
-        name: "Arif Rahman",
-        role: "DEV",
-        headline: "Full-Stack Developer",
-        status: "online",
-    },
-    {
-        id: "mem-2",
-        name: "Maya Chen",
-        role: "DESIGNER",
-        headline: "Product Designer",
-        status: "voice",
-    },
-    {
-        id: "mem-3",
-        name: "Alex Morgan",
-        role: "CLIENT",
-        headline: "Founder at Launchlab",
-        status: "online",
-    },
-    {
-        id: "mem-4",
-        name: "Tariq Hasan",
-        role: "DEV",
-        headline: "Flutter & Firebase Dev",
-        status: "idle",
-    },
-];
-
 interface ProjectServerViewProps {
     serverName: string;
+    currentUserName?: string;
+    currentUserRole?: UserRole;
     onOpenProfile?: (member?: ServerMember) => void;
+    onDirectMessageMember?: (member: ServerMember) => void;
+}
+
+function formatMsgTime(ts?: Timestamp | null): string {
+    if (!ts) {
+        const now = new Date();
+        return `${String(now.getHours()).padStart(2, "0")}:${String(
+            now.getMinutes()
+        ).padStart(2, "0")}`;
+    }
+    const date = ts.toDate();
+    return `${String(date.getHours()).padStart(2, "0")}:${String(
+        date.getMinutes()
+    ).padStart(2, "0")}`;
 }
 
 export function ProjectServerView({
     serverName,
+    currentUserName,
+    currentUserRole = "DEV",
     onOpenProfile,
+    onDirectMessageMember,
 }: ProjectServerViewProps) {
     const [activeChannelId, setActiveChannelId] = useState("general");
     const [isSharing, setIsSharing] = useState(false);
     const [shareError, setShareError] = useState<string | null>(null);
     const [isMuted, setIsMuted] = useState(false);
 
-    const [messagesByChannel, setMessagesByChannel] = useState<
-        Record<string, ServerChatMessage[]>
-    >(INITIAL_MESSAGES);
+    const [currentMessages, setCurrentMessages] = useState<ServerChatMessage[]>(
+        []
+    );
+    const [isSending, setIsSending] = useState(false);
     const [draft, setDraft] = useState("");
-    const [members, setMembers] = useState<ServerMember[]>(INITIAL_MEMBERS);
+    const [members, setMembers] = useState<ServerMember[]>([]);
+    const [kickedIds, setKickedIds] = useState<string[]>([]);
+    const [mutedIds, setMutedIds] = useState<string[]>([]);
+    const [reportedIds, setReportedIds] = useState<string[]>([]);
     const [actionNotice, setActionNotice] = useState<string | null>(null);
 
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
+    const inputRef = useRef<HTMLInputElement | null>(null);
+    const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const unsub = subscribeToLiveMembers((liveUsers) => {
+            setMembers(liveUsers);
+        });
+        return () => unsub();
+    }, []);
+
+    const syncChannelMessages = useCallback(async () => {
+        const targetChannelKey = `${serverName
+            .toLowerCase()
+            .trim()}__${activeChannelId}`;
+
+        try {
+            const snap = await getDocs(collection(db, "channelMessages"));
+            const sorted = snap.docs
+                .map((docSnap) => ({
+                    id: docSnap.id,
+                    data: docSnap.data() as Record<string, unknown>,
+                }))
+                .filter(
+                    ({ data }) => String(data.channelKey || "") === targetChannelKey
+                )
+                .sort((a, b) => {
+                    const aTs =
+                        (a.data.createdAt as Timestamp | undefined)?.toMillis() ?? 0;
+                    const bTs =
+                        (b.data.createdAt as Timestamp | undefined)?.toMillis() ?? 0;
+                    return aTs - bTs;
+                })
+                .map(({ id, data }) => ({
+                    id,
+                    author: String(data.author || "Member"),
+                    role: (data.role as UserRole) || "DEV",
+                    timestamp: formatMsgTime(
+                        (data.createdAt as Timestamp | undefined) ?? null
+                    ),
+                    content: String(data.content || ""),
+                }));
+
+            setCurrentMessages(sorted);
+        } catch {
+            // keep existing messages if transient network check fails
+        }
+    }, [serverName, activeChannelId]);
+
+    useEffect(() => {
+        const targetChannelKey = `${serverName
+            .toLowerCase()
+            .trim()}__${activeChannelId}`;
+
+        void syncChannelMessages();
+
+        const unsubscribe = onSnapshot(
+            collection(db, "channelMessages"),
+            (snapshot) => {
+                const liveMsgs: ServerChatMessage[] = snapshot.docs
+                    .map((docSnap) => ({
+                        id: docSnap.id,
+                        data: docSnap.data() as Record<string, unknown>,
+                    }))
+                    .filter(
+                        ({ data }) => String(data.channelKey || "") === targetChannelKey
+                    )
+                    .sort((a, b) => {
+                        const aTs =
+                            (a.data.createdAt as Timestamp | undefined)?.toMillis() ?? 0;
+                        const bTs =
+                            (b.data.createdAt as Timestamp | undefined)?.toMillis() ?? 0;
+                        return aTs - bTs;
+                    })
+                    .map(({ id, data }) => ({
+                        id,
+                        author: String(data.author || "Member"),
+                        role: (data.role as UserRole) || "DEV",
+                        timestamp: formatMsgTime(
+                            (data.createdAt as Timestamp | undefined) ?? null
+                        ),
+                        content: String(data.content || ""),
+                    }));
+
+                setCurrentMessages(liveMsgs);
+            },
+            (err) => {
+                setActionNotice(err.message || "Failed to sync channel messages.");
+            }
+        );
+
+        const interval = window.setInterval(() => {
+            void syncChannelMessages();
+        }, 1500);
+
+        return () => {
+            unsubscribe();
+            window.clearInterval(interval);
+        };
+    }, [serverName, activeChannelId, syncChannelMessages]);
+
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [currentMessages.length, activeChannelId]);
+
+    const visibleMembers: ServerMember[] = members
+        .filter((m) => !kickedIds.includes(m.id))
+        .map((m) => ({
+            ...m,
+            isMuted: mutedIds.includes(m.id),
+            isReported: reportedIds.includes(m.id),
+        }));
 
     const activeChannel =
         CHANNELS.find((c) => c.id === activeChannelId) || CHANNELS[0];
     const isStageVisible = activeChannel.type === "voice" || isSharing;
-    const currentMessages = messagesByChannel[activeChannelId] || [];
 
     const stopScreenShare = () => {
         if (streamRef.current) {
@@ -191,64 +258,90 @@ export function ProjectServerView({
         }
     };
 
-    const handleSend = (e: React.FormEvent) => {
+    const handleSend = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!draft.trim()) return;
+        const trimmed = draft.trim();
+        if (!trimmed || isSending) return;
 
         const now = new Date();
-        const timestamp = `${String(now.getHours()).padStart(2, "0")}:${String(
+        const localTime = `${String(now.getHours()).padStart(2, "0")}:${String(
             now.getMinutes()
         ).padStart(2, "0")}`;
+        const authorName = currentUserName || "Member";
 
-        const newMsg: ServerChatMessage = {
-            id: `msg-${Date.now()}`,
-            author: "Arif Rahman",
-            role: "DEV",
-            timestamp,
-            content: draft.trim(),
+        const optimisticMsg: ServerChatMessage = {
+            id: `local-${Date.now()}`,
+            author: authorName,
+            role: currentUserRole,
+            timestamp: localTime,
+            content: trimmed,
         };
 
-        setMessagesByChannel((prev) => ({
-            ...prev,
-            [activeChannelId]: [...(prev[activeChannelId] || []), newMsg],
-        }));
+        setCurrentMessages((prev) => [...prev, optimisticMsg]);
+        setIsSending(true);
         setDraft("");
+
+        try {
+            const channelKey = `${serverName
+                .toLowerCase()
+                .trim()}__${activeChannelId}`;
+            await addDoc(collection(db, "channelMessages"), {
+                serverName: serverName.trim(),
+                channelId: activeChannelId,
+                channelKey,
+                author: authorName,
+                role: currentUserRole,
+                content: trimmed,
+                createdAt: serverTimestamp(),
+            });
+            await syncChannelMessages();
+        } catch (err) {
+            const message =
+                err instanceof Error ? err.message : "Could not send message.";
+            setActionNotice(message);
+        } finally {
+            setIsSending(false);
+        }
     };
 
     const handleToggleMuteMember = (memberId: string) => {
-        setMembers((prev) =>
-            prev.map((m) => {
-                if (m.id !== memberId) return m;
-                const nextMuted = !m.isMuted;
-                setActionNotice(
-                    `${m.name} ${nextMuted ? "muted" : "unmuted"} in ${serverName}.`
-                );
-                return { ...m, isMuted: nextMuted };
-            })
+        const target = visibleMembers.find((m) => m.id === memberId);
+        const alreadyMuted = mutedIds.includes(memberId);
+        setMutedIds((prev) =>
+            alreadyMuted ? prev.filter((id) => id !== memberId) : [...prev, memberId]
         );
+        if (target) {
+            setActionNotice(
+                `${target.name} ${alreadyMuted ? "unmuted" : "muted"} in ${serverName}.`
+            );
+        }
     };
 
     const handleKickMember = (memberId: string) => {
-        const target = members.find((m) => m.id === memberId);
-        setMembers((prev) => prev.filter((m) => m.id !== memberId));
+        const target = visibleMembers.find((m) => m.id === memberId);
+        setKickedIds((prev) => [...prev, memberId]);
         if (target) {
             setActionNotice(`${target.name} removed from ${serverName}.`);
         }
     };
 
     const handleReportMember = (memberId: string) => {
-        setMembers((prev) =>
-            prev.map((m) => {
-                if (m.id !== memberId) return m;
-                setActionNotice(`Report logged for ${m.name}.`);
-                return { ...m, isReported: true };
-            })
+        const target = visibleMembers.find((m) => m.id === memberId);
+        setReportedIds((prev) =>
+            prev.includes(memberId) ? prev : [...prev, memberId]
         );
+        if (target) {
+            setActionNotice(`Report logged for ${target.name}.`);
+        }
+    };
+
+    const handleMentionMember = (member: ServerMember) => {
+        setDraft((prev) => `${prev ? `${prev} ` : ""}@${member.name} `);
+        inputRef.current?.focus();
     };
 
     return (
         <div className="flex-1 flex min-w-0 overflow-hidden">
-            {/* Left Channel Sidebar */}
             <aside className="w-56 shrink-0 bg-[#11141C] border-r border-[#222736] flex flex-col justify-between">
                 <div>
                     <div className="h-12 px-4 border-b border-[#222736] flex items-center justify-between">
@@ -269,10 +362,11 @@ export function ProjectServerView({
                             return (
                                 <button
                                     key={ch.id}
+                                    type="button"
                                     onClick={() => setActiveChannelId(ch.id)}
                                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs transition-colors ${active
-                                            ? "bg-[#6366F1]/15 text-indigo-200 font-medium"
-                                            : "text-slate-400 hover:bg-[#171B26] hover:text-slate-200"
+                                        ? "bg-[#6366F1]/15 text-indigo-200 font-medium"
+                                        : "text-slate-400 hover:bg-[#171B26] hover:text-slate-200"
                                         }`}
                                 >
                                     <span className="flex items-center gap-2 truncate">
@@ -295,18 +389,21 @@ export function ProjectServerView({
                 </div>
 
                 <div className="p-3 border-t border-[#222736] bg-[#0D1017] flex items-center justify-between">
-                    <div>
-                        <div className="text-xs font-medium text-slate-200">Arif Rahman</div>
+                    <div className="min-w-0">
+                        <div className="text-xs font-medium text-slate-200 truncate">
+                            {currentUserName || "Workspace"}
+                        </div>
                         <div className="text-[10px] font-mono text-[#10B981]">
-                            DEV • {isMuted ? "Muted" : "Connected"}
+                            {isMuted ? "Muted" : "Online"}
                         </div>
                     </div>
                     <button
+                        type="button"
                         onClick={() => setIsMuted((m) => !m)}
                         title={isMuted ? "Unmute" : "Mute"}
-                        className={`p-1.5 rounded-md border ${isMuted
-                                ? "bg-red-500/15 border-red-500/30 text-red-400"
-                                : "bg-[#11141C] border-[#222736] text-slate-300"
+                        className={`p-1.5 rounded-md border shrink-0 ${isMuted
+                            ? "bg-red-500/15 border-red-500/30 text-red-400"
+                            : "bg-[#11141C] border-[#222736] text-slate-300"
                             }`}
                     >
                         {isMuted ? (
@@ -318,7 +415,6 @@ export function ProjectServerView({
                 </div>
             </aside>
 
-            {/* Center Main Column: Channel Messages (#general) OR Live/Screen Stage */}
             <section className="flex-1 flex flex-col min-w-0 bg-[#0A0C10]">
                 <header className="h-12 px-4 border-b border-[#222736] flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2 text-xs min-w-0">
@@ -330,10 +426,11 @@ export function ProjectServerView({
                     </div>
 
                     <button
+                        type="button"
                         onClick={handleToggleShare}
                         className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0 ${isSharing
-                                ? "bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30"
-                                : "bg-[#6366F1] hover:bg-[#5558E6] text-white"
+                            ? "bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30"
+                            : "bg-[#6366F1] hover:bg-[#5558E6] text-white"
                             }`}
                     >
                         {isSharing ? (
@@ -354,6 +451,7 @@ export function ProjectServerView({
                     <div className="px-4 py-1.5 bg-[#11141C] border-b border-[#222736] flex items-center justify-between text-[11px] text-indigo-300">
                         <span>{actionNotice}</span>
                         <button
+                            type="button"
                             onClick={() => setActionNotice(null)}
                             className="text-slate-500 hover:text-slate-200 font-mono"
                         >
@@ -370,15 +468,12 @@ export function ProjectServerView({
                                     <div className="flex items-center justify-between border-b border-[#222736] pb-2.5 mb-3">
                                         <div className="flex items-center gap-2">
                                             <span className="text-xs font-medium text-slate-100">
-                                                Arif Rahman
+                                                Live Screen Stream
                                             </span>
-                                            <RoleBadge role="DEV" />
-                                            <span className="text-xs text-[#10B981]">
-                                                • Live Stream
-                                            </span>
+                                            <span className="text-xs text-[#10B981]">• Active</span>
                                         </div>
                                         <span className="text-[11px] font-mono text-slate-400">
-                                            60fps • Active
+                                            60fps
                                         </span>
                                     </div>
 
@@ -408,34 +503,56 @@ export function ProjectServerView({
                         </div>
                     </div>
                 ) : (
-                    <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                    <div className="flex-1 overflow-y-auto px-5 py-4">
                         {currentMessages.length > 0 ? (
-                            currentMessages.map((msg) => (
-                                <div
-                                    key={msg.id}
-                                    className="rounded-xl bg-[#11141C] border border-[#222736] p-3.5"
-                                >
-                                    <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <span className="w-7 h-7 rounded-md bg-[#171B26] border border-[#222736] flex items-center justify-center text-[10px] font-mono font-semibold text-slate-200 shrink-0">
-                                                {msg.author.slice(0, 2).toUpperCase()}
-                                            </span>
-                                            <span className="text-xs font-semibold text-slate-100 truncate">
-                                                {msg.author}
-                                            </span>
-                                            <RoleBadge role={msg.role} />
+                            <div className="space-y-0.5">
+                                {currentMessages.map((msg, index) => {
+                                    const prevMsg = index > 0 ? currentMessages[index - 1] : null;
+                                    const isGrouped =
+                                        prevMsg &&
+                                        prevMsg.author === msg.author &&
+                                        prevMsg.role === msg.role &&
+                                        prevMsg.timestamp === msg.timestamp;
+
+                                    return (
+                                        <div
+                                            key={msg.id}
+                                            className={`group flex items-start gap-3 px-2 py-1 rounded-md hover:bg-[#11141C]/70 transition-colors ${isGrouped ? "" : "mt-3 first:mt-0"
+                                                }`}
+                                        >
+                                            {isGrouped ? (
+                                                <div className="w-8 shrink-0 text-right pr-1 opacity-0 group-hover:opacity-100 text-[10px] font-mono text-slate-500 leading-5 select-none">
+                                                    {msg.timestamp}
+                                                </div>
+                                            ) : (
+                                                <div className="w-8 h-8 rounded-full bg-[#171B26] border border-[#222736] flex items-center justify-center text-[11px] font-mono font-semibold text-slate-200 shrink-0 mt-0.5">
+                                                    {msg.author.slice(0, 2).toUpperCase()}
+                                                </div>
+                                            )}
+
+                                            <div className="flex-1 min-w-0">
+                                                {!isGrouped && (
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="text-xs font-semibold text-slate-100 truncate">
+                                                            {msg.author}
+                                                        </span>
+                                                        <RoleBadge role={msg.role} />
+                                                        <span className="text-[10px] font-mono text-slate-500">
+                                                            {msg.timestamp}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                <p className="text-[13px] text-slate-200 leading-snug break-words">
+                                                    {msg.content}
+                                                </p>
+                                            </div>
                                         </div>
-                                        <span className="text-[10px] font-mono text-slate-500">
-                                            {msg.timestamp}
-                                        </span>
-                                    </div>
-                                    <p className="text-xs text-slate-300 mt-2 pl-9 leading-relaxed">
-                                        {msg.content}
-                                    </p>
-                                </div>
-                            ))
+                                    );
+                                })}
+                                <div ref={messagesEndRef} />
+                            </div>
                         ) : (
-                            <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-500">
+                            <div className="py-12 text-center text-xs text-slate-500">
                                 No messages in #{activeChannel.name} yet. Start the conversation below.
                             </div>
                         )}
@@ -448,6 +565,7 @@ export function ProjectServerView({
                 >
                     <div className="flex items-center gap-2 rounded-lg bg-[#11141C] border border-[#222736] focus-within:border-[#6366F1] px-3 py-2">
                         <input
+                            ref={inputRef}
                             type="text"
                             value={draft}
                             onChange={(e) => setDraft(e.target.value)}
@@ -456,22 +574,24 @@ export function ProjectServerView({
                         />
                         <button
                             type="submit"
-                            className="px-3 py-1 rounded bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 shrink-0"
+                            disabled={isSending}
+                            className="px-3 py-1 rounded bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 shrink-0"
                         >
-                            <span>Send</span>
+                            <span>{isSending ? "Sending..." : "Send"}</span>
                             <Send className="w-3 h-3" />
                         </button>
                     </div>
                 </form>
             </section>
 
-            {/* Right Members Sidebar */}
             <ServerMembersPanel
-                members={members}
+                members={visibleMembers}
                 onToggleMute={handleToggleMuteMember}
                 onKickMember={handleKickMember}
                 onReportMember={handleReportMember}
                 onOpenProfile={(member) => onOpenProfile?.(member)}
+                onMentionMember={handleMentionMember}
+                onDirectMessageMember={onDirectMessageMember}
             />
         </div>
     );
