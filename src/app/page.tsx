@@ -2,17 +2,14 @@
 
 import { useState } from "react";
 import { MessageSquare, Plus, Search } from "lucide-react";
-import { PostItem, UserRole } from "@/types/destoke";
+import { ChatThreadItem, PostItem, UserRole } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
 import { ApplyModal } from "@/components/feed/ApplyModal";
 import { ProjectServerView } from "@/components/workspace/ProjectServerView";
 import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
-import {
-  InboxDrawerPanel,
-  ChatThreadItem,
-} from "@/components/inbox/InboxDrawerPanel";
+import { InboxDrawerPanel } from "@/components/inbox/InboxDrawerPanel";
 
 const INITIAL_POSTS: PostItem[] = [
   {
@@ -209,6 +206,7 @@ export default function DestokeHome() {
             </div>
 
             <button
+              type="button"
               onClick={() => setIsModalOpen(true)}
               className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
             >
@@ -228,12 +226,13 @@ export default function DestokeHome() {
                   ].map((tab) => (
                     <button
                       key={tab.id}
+                      type="button"
                       onClick={() =>
                         setFilter(tab.id as "all" | "job" | "showcase")
                       }
                       className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
-                        ? "bg-[#171B26] text-slate-100"
-                        : "text-slate-400 hover:text-slate-200"
+                          ? "bg-[#171B26] text-slate-100"
+                          : "text-slate-400 hover:text-slate-200"
                         }`}
                     >
                       {tab.label}
@@ -277,7 +276,10 @@ export default function DestokeHome() {
       {isProfileMode && <ProfileBentoView />}
 
       {!isFeedMode && !isProfileMode && (
-        <ProjectServerView serverName={activeNav.replace("-", " ")} />
+        <ProjectServerView
+          serverName={activeNav.replace("-", " ")}
+          onOpenProfile={() => setActiveNav("profile")}
+        />
       )}
 
       <CreatePostModal
@@ -302,8 +304,8 @@ export default function DestokeHome() {
         />
       )}
 
-      {/* Bottom-Right Inbox Icon */}
       <button
+        type="button"
         onClick={() => {
           setThreads((prev) => prev.map((t) => ({ ...t, unread: false })));
           setIsChatListOpen((prev) => !prev);

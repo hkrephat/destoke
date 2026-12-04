@@ -2,26 +2,8 @@
 
 import React, { useState } from "react";
 import { Search, Send, SquarePen, X, ArrowLeft } from "lucide-react";
-import { UserRole } from "@/types/destoke";
 import { RoleBadge } from "@/components/shared/RoleBadge";
-
-export interface ChatItemMessage {
-    id: string;
-    sender: string;
-    role: UserRole;
-    time: string;
-    text: string;
-    isSelf?: boolean;
-}
-
-export interface ChatThreadItem {
-    id: string;
-    name: string;
-    role: UserRole;
-    topic: string;
-    unread?: boolean;
-    messages: ChatItemMessage[];
-}
+import type { ChatThreadItem } from "@/types/destoke";
 
 interface InboxDrawerPanelProps {
     threads: ChatThreadItem[];
@@ -154,7 +136,7 @@ export function InboxDrawerPanel({
                 </>
             ) : (
                 <>
-                    {/* Top Bar like Messenger Chats Popover */}
+                    {/* Top Bar */}
                     <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between">
                         <h2 className="text-base font-semibold text-slate-100">Chats</h2>
                         <div className="flex items-center gap-1">

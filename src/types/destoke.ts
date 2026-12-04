@@ -31,3 +31,33 @@ export interface ServerChatMessage {
     timestamp: string;
     content: string;
 }
+
+export interface ChatItemMessage {
+    id: string;
+    sender: string;
+    role: UserRole;
+    time: string;
+    text: string;
+    isSelf?: boolean;
+}
+
+export interface ChatThreadItem {
+    id: string;
+    name: string;
+    role: UserRole;
+    topic: string;
+    unread?: boolean;
+    messages: ChatItemMessage[];
+}
+
+export type MemberStatus = "online" | "voice" | "idle";
+
+export interface ServerMember {
+    id: string;
+    name: string;
+    role: UserRole;
+    headline: string;
+    status: MemberStatus;
+    isMuted?: boolean;
+    isReported?: boolean;
+}
