@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MessageSquare, Plus, Search } from "lucide-react";
 import { ChatThreadItem, PostItem, UserRole } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
@@ -10,6 +10,12 @@ import { ApplyModal } from "@/components/feed/ApplyModal";
 import { ProjectServerView } from "@/components/workspace/ProjectServerView";
 import { ProfileBentoView } from "@/components/profile/ProfileBentoView";
 import { InboxDrawerPanel } from "@/components/inbox/InboxDrawerPanel";
+import {
+  markThreadRead,
+  sendRealtimeDirectMessage,
+  sendRealtimeMessage,
+  subscribeToThreads,
+} from "@/services/realtimeChatService";
 
 const INITIAL_POSTS: PostItem[] = [
   {
@@ -42,47 +48,6 @@ const INITIAL_POSTS: PostItem[] = [
   },
 ];
 
-const INITIAL_THREADS: ChatThreadItem[] = [
-  {
-    id: "t-1",
-    name: "Maya Chen",
-    role: "DESIGNER",
-    topic: "Orbit Dashboard Handoff",
-    unread: true,
-    messages: [
-      {
-        id: "msg-1",
-        sender: "Maya Chen",
-        role: "DESIGNER",
-        time: "12:45",
-        text: "Hey Arif, the dark UI spacing tokens for Orbit are ready.",
-      },
-    ],
-  },
-  {
-    id: "t-2",
-    name: "Alex Morgan",
-    role: "CLIENT",
-    topic: "Local Marketplace MVP",
-    messages: [
-      {
-        id: "msg-2",
-        sender: "Alex Morgan",
-        role: "CLIENT",
-        time: "11:20",
-        text: "Core buyer/seller flow is mapped out. Ready when you are.",
-      },
-    ],
-  },
-];
-
-function getNowTime() {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, "0")}:${String(
-    now.getMinutes()
-  ).padStart(2, "0")}`;
-}
-
 export default function DestokeHome() {
   const [activeNav, setActiveNav] = useState("feed");
   const [isChatListOpen, setIsChatListOpen] = useState(false);
@@ -94,10 +59,17 @@ export default function DestokeHome() {
   const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
   const [appliedPostIds, setAppliedPostIds] = useState<string[]>([]);
 
-  const [threads, setThreads] = useState<ChatThreadItem[]>(INITIAL_THREADS);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(
-    INITIAL_THREADS[0]?.id ?? null
-  );
+  const [threads, setThreads] = useState<ChatThreadItem[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [isSendingMsg, setIsSendingMsg] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToThreads((liveThreads) => {
+      setThreads(liveThreads);
+      setActiveThreadId((prev) => prev || liveThreads[0]?.id || null);
+    });
+    return () => unsubscribe();
+  }, []);
 
   const isFeedMode = activeNav === "feed" || activeNav === "jobs";
   const isProfileMode = activeNav === "profile";
@@ -106,7 +78,7 @@ export default function DestokeHome() {
     setPosts((prev) => [newPost, ...prev]);
   };
 
-  const handleApplicationSubmit = (payload: {
+  const handleApplicationSubmit = async (payload: {
     postId: string;
     senderName: string;
     senderRole: UserRole;
@@ -124,59 +96,63 @@ export default function DestokeHome() {
       ? `${payload.note}\nLink: ${payload.portfolioUrl}`
       : payload.note;
 
-    const newMsg = {
-      id: `msg-${Date.now()}`,
-      sender: payload.senderName,
-      role: payload.senderRole,
-      time: getNowTime(),
-      text,
-      isSelf: true,
-    };
-
-    setThreads((prev) => {
-      const existing = prev.find((t) => t.name === targetPost.author);
-      if (existing) {
-        setActiveThreadId(existing.id);
-        return prev.map((t) =>
-          t.id === existing.id ? { ...t, messages: [...t.messages, newMsg] } : t
-        );
-      }
-      const newId = `thread-${Date.now()}`;
-      setActiveThreadId(newId);
-      return [
-        {
-          id: newId,
-          name: targetPost.author,
-          role: targetPost.role,
-          topic: targetPost.title,
-          messages: [newMsg],
-        },
-        ...prev,
-      ];
-    });
+    setIsSendingMsg(true);
+    try {
+      const threadId = await sendRealtimeDirectMessage({
+        recipientName: targetPost.author,
+        recipientRole: targetPost.role,
+        topic: targetPost.title,
+        senderName: payload.senderName,
+        senderRole: payload.senderRole,
+        text,
+      });
+      setActiveThreadId(threadId);
+    } finally {
+      setIsSendingMsg(false);
+    }
   };
 
-  const handleSendMessage = (threadId: string, text: string) => {
-    setThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? {
-            ...t,
-            messages: [
-              ...t.messages,
-              {
-                id: `reply-${Date.now()}`,
-                sender: "Arif Rahman",
-                role: "DEV",
-                time: getNowTime(),
-                text,
-                isSelf: true,
-              },
-            ],
-          }
-          : t
-      )
-    );
+  const handleSendMessage = async (threadId: string, text: string) => {
+    setIsSendingMsg(true);
+    try {
+      await sendRealtimeMessage({
+        threadId,
+        sender: "Arif Rahman",
+        role: "DEV",
+        text,
+        isSelf: true,
+      });
+    } finally {
+      setIsSendingMsg(false);
+    }
+  };
+
+  const handleStartNewChat = async (payload: {
+    recipientName: string;
+    recipientRole: UserRole;
+    topic: string;
+    text: string;
+  }): Promise<string | null> => {
+    setIsSendingMsg(true);
+    try {
+      const threadId = await sendRealtimeDirectMessage({
+        recipientName: payload.recipientName,
+        recipientRole: payload.recipientRole,
+        topic: payload.topic,
+        senderName: "Arif Rahman",
+        senderRole: "DEV",
+        text: payload.text,
+      });
+      setActiveThreadId(threadId);
+      return threadId;
+    } finally {
+      setIsSendingMsg(false);
+    }
+  };
+
+  const handleSelectThread = async (threadId: string) => {
+    setActiveThreadId(threadId);
+    await markThreadRead(threadId);
   };
 
   const visiblePosts = posts.filter((p) => {
@@ -298,18 +274,17 @@ export default function DestokeHome() {
         <InboxDrawerPanel
           threads={threads}
           activeThreadId={activeThreadId}
-          onSelectThread={setActiveThreadId}
+          onSelectThread={handleSelectThread}
           onSendMessage={handleSendMessage}
+          onStartNewChat={handleStartNewChat}
           onClose={() => setIsChatListOpen(false)}
+          isSending={isSendingMsg}
         />
       )}
 
       <button
         type="button"
-        onClick={() => {
-          setThreads((prev) => prev.map((t) => ({ ...t, unread: false })));
-          setIsChatListOpen((prev) => !prev);
-        }}
+        onClick={() => setIsChatListOpen((prev) => !prev)}
         title="Chats & Inbox"
         className="fixed bottom-4 right-4 z-40 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors"
       >
