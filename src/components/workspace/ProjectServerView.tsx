@@ -3,12 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
     Hash,
+    ImagePlus,
     Mic,
     MicOff,
     MonitorOff,
     MonitorUp,
     Send,
     Volume2,
+    X,
 } from "lucide-react";
 import {
     addDoc,
@@ -28,6 +30,7 @@ import {
 import { RoleBadge } from "@/components/shared/RoleBadge";
 import { ServerMembersPanel } from "@/components/workspace/ServerMembersPanel";
 import { subscribeToLiveMembers } from "@/services/authService";
+import { uploadMediaToPcServer } from "@/services/localMediaService";
 
 const CHANNELS: ServerChannel[] = [
     { id: "general", name: "general", type: "text" },
@@ -57,6 +60,11 @@ function formatMsgTime(ts?: Timestamp | null): string {
     ).padStart(2, "0")}`;
 }
 
+function toMediaKind(raw: unknown): "image" | "video" | undefined {
+    if (raw === "image" || raw === "video") return raw;
+    return undefined;
+}
+
 export function ProjectServerView({
     serverName,
     currentUserName,
@@ -73,6 +81,12 @@ export function ProjectServerView({
         []
     );
     const [isSending, setIsSending] = useState(false);
+    const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+    const [attachedMedia, setAttachedMedia] = useState<{
+        url: string;
+        kind: "image" | "video";
+        name: string;
+    } | null>(null);
     const [draft, setDraft] = useState("");
     const [members, setMembers] = useState<ServerMember[]>([]);
     const [kickedIds, setKickedIds] = useState<string[]>([]);
@@ -99,7 +113,7 @@ export function ProjectServerView({
 
         try {
             const snap = await getDocs(collection(db, "channelMessages"));
-            const sorted = snap.docs
+            const sorted: ServerChatMessage[] = snap.docs
                 .map((docSnap) => ({
                     id: docSnap.id,
                     data: docSnap.data() as Record<string, unknown>,
@@ -122,6 +136,8 @@ export function ProjectServerView({
                         (data.createdAt as Timestamp | undefined) ?? null
                     ),
                     content: String(data.content || ""),
+                    mediaUrl: typeof data.mediaUrl === "string" ? data.mediaUrl : "",
+                    mediaKind: toMediaKind(data.mediaKind),
                 }));
 
             setCurrentMessages(sorted);
@@ -163,6 +179,8 @@ export function ProjectServerView({
                             (data.createdAt as Timestamp | undefined) ?? null
                         ),
                         content: String(data.content || ""),
+                        mediaUrl: typeof data.mediaUrl === "string" ? data.mediaUrl : "",
+                        mediaKind: toMediaKind(data.mediaKind),
                     }));
 
                 setCurrentMessages(liveMsgs);
@@ -258,16 +276,41 @@ export function ProjectServerView({
         }
     };
 
+    const handleChatMediaSelect = async (
+        e: React.ChangeEvent<HTMLInputElement>
+    ) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setIsUploadingMedia(true);
+        try {
+            const uploaded = await uploadMediaToPcServer(file);
+            setAttachedMedia({
+                url: uploaded.url,
+                kind: uploaded.kind,
+                name: uploaded.fileName,
+            });
+        } catch (err) {
+            const message =
+                err instanceof Error ? err.message : "Failed to upload media.";
+            setActionNotice(message);
+        } finally {
+            setIsUploadingMedia(false);
+            e.target.value = "";
+        }
+    };
+
     const handleSend = async (e: React.FormEvent) => {
         e.preventDefault();
         const trimmed = draft.trim();
-        if (!trimmed || isSending) return;
+        if ((!trimmed && !attachedMedia) || isSending || isUploadingMedia) return;
 
         const now = new Date();
         const localTime = `${String(now.getHours()).padStart(2, "0")}:${String(
             now.getMinutes()
         ).padStart(2, "0")}`;
         const authorName = currentUserName || "Member";
+        const mediaToSend = attachedMedia;
 
         const optimisticMsg: ServerChatMessage = {
             id: `local-${Date.now()}`,
@@ -275,11 +318,14 @@ export function ProjectServerView({
             role: currentUserRole,
             timestamp: localTime,
             content: trimmed,
+            mediaUrl: mediaToSend?.url,
+            mediaKind: mediaToSend?.kind,
         };
 
         setCurrentMessages((prev) => [...prev, optimisticMsg]);
         setIsSending(true);
         setDraft("");
+        setAttachedMedia(null);
 
         try {
             const channelKey = `${serverName
@@ -292,6 +338,8 @@ export function ProjectServerView({
                 author: authorName,
                 role: currentUserRole,
                 content: trimmed,
+                mediaUrl: mediaToSend?.url || "",
+                mediaKind: mediaToSend?.kind || "",
                 createdAt: serverTimestamp(),
             });
             await syncChannelMessages();
@@ -509,7 +557,9 @@ export function ProjectServerView({
                                 {currentMessages.map((msg, index) => {
                                     const prevMsg = index > 0 ? currentMessages[index - 1] : null;
                                     const isGrouped =
+                                        !msg.mediaUrl &&
                                         prevMsg &&
+                                        !prevMsg.mediaUrl &&
                                         prevMsg.author === msg.author &&
                                         prevMsg.role === msg.role &&
                                         prevMsg.timestamp === msg.timestamp;
@@ -542,9 +592,28 @@ export function ProjectServerView({
                                                         </span>
                                                     </div>
                                                 )}
-                                                <p className="text-[13px] text-slate-200 leading-snug break-words">
-                                                    {msg.content}
-                                                </p>
+
+                                                {msg.content && (
+                                                    <p className="text-[13px] text-slate-200 leading-snug break-words">
+                                                        {msg.content}
+                                                    </p>
+                                                )}
+
+                                                {msg.mediaUrl && msg.mediaKind === "image" && (
+                                                    <img
+                                                        src={msg.mediaUrl}
+                                                        alt="Uploaded media"
+                                                        className="mt-1.5 max-w-sm max-h-72 rounded-lg border border-[#222736] object-cover"
+                                                    />
+                                                )}
+
+                                                {msg.mediaUrl && msg.mediaKind === "video" && (
+                                                    <video
+                                                        src={msg.mediaUrl}
+                                                        controls
+                                                        className="mt-1.5 max-w-md max-h-72 rounded-lg border border-[#222736]"
+                                                    />
+                                                )}
                                             </div>
                                         </div>
                                     );
@@ -561,20 +630,54 @@ export function ProjectServerView({
 
                 <form
                     onSubmit={handleSend}
-                    className="p-3 border-t border-[#222736] bg-[#0D1017] shrink-0"
+                    className="p-3 border-t border-[#222736] bg-[#0D1017] shrink-0 space-y-2"
                 >
+                    {attachedMedia && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#11141C] border border-[#222736] text-xs text-slate-200">
+                            <span className="truncate font-mono text-[11px] text-indigo-300">
+                                {attachedMedia.kind.toUpperCase()}: {attachedMedia.name}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setAttachedMedia(null)}
+                                className="p-0.5 text-slate-400 hover:text-white"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )}
+
                     <div className="flex items-center gap-2 rounded-lg bg-[#11141C] border border-[#222736] focus-within:border-[#6366F1] px-3 py-2">
+                        <label
+                            title="Upload image or video"
+                            className="p-1 rounded text-slate-400 hover:text-indigo-300 hover:bg-[#171B26] cursor-pointer shrink-0"
+                        >
+                            <ImagePlus className="w-4 h-4" />
+                            <input
+                                type="file"
+                                accept="image/*,video/*"
+                                onChange={handleChatMediaSelect}
+                                disabled={isUploadingMedia}
+                                className="hidden"
+                            />
+                        </label>
+
                         <input
                             ref={inputRef}
                             type="text"
                             value={draft}
                             onChange={(e) => setDraft(e.target.value)}
-                            placeholder={`Message #${activeChannel.name}...`}
+                            placeholder={
+                                isUploadingMedia
+                                    ? "Uploading media to PC server..."
+                                    : `Message #${activeChannel.name}...`
+                            }
                             className="flex-1 min-w-0 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
                         />
+
                         <button
                             type="submit"
-                            disabled={isSending}
+                            disabled={isSending || isUploadingMedia}
                             className="px-3 py-1 rounded bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 shrink-0"
                         >
                             <span>{isSending ? "Sending..." : "Send"}</span>

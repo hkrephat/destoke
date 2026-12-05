@@ -261,34 +261,34 @@ export default function DestokeHome() {
   const unreadCount = threads.filter((t) => t.unread).length;
 
   return (
-    <div className="h-screen w-full bg-[#0A0C10] text-slate-100 flex overflow-hidden">
+    <div className="min-h-dvh w-full bg-[#0A0C10] text-slate-100 flex overflow-x-hidden">
       <ServerRail activeNav={activeNav} onSelectNav={setActiveNav} />
 
       {isFeedMode && (
-        <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <header className="h-12 px-6 border-b border-[#222736] flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-500">Destoke</span>
+        <main className="flex-1 flex flex-col min-w-0">
+          <header className="h-12 px-4 sm:px-6 border-b border-[#222736] flex items-center justify-between gap-2 shrink-0 relative z-10">
+            <div className="flex items-center gap-2 text-xs min-w-0">
+              <span className="text-slate-500 truncate">Destoke</span>
               <span className="text-slate-600">/</span>
-              <span className="font-medium text-slate-100 capitalize">
+              <span className="font-medium text-slate-100 capitalize truncate">
                 {activeNav}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {currentUser ? (
                 <>
                   <button
                     type="button"
                     onClick={() => setActiveNav("profile")}
-                    className="text-xs text-slate-300 hover:text-white hidden sm:inline"
+                    className="text-xs text-slate-300 hover:text-white hidden sm:inline cursor-pointer"
                   >
                     {currentUser.name}
                   </button>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Log Out</span>
@@ -298,16 +298,18 @@ export default function DestokeHome() {
                 <>
                   <button
                     type="button"
+                    onPointerDown={() => openAuth("login")}
                     onClick={() => openAuth("login")}
-                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Log In</span>
                   </button>
                   <button
                     type="button"
+                    onPointerDown={() => openAuth("signup")}
                     onClick={() => openAuth("signup")}
-                    className="px-2.5 py-1.5 rounded-md bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-2.5 py-1.5 rounded-md bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>Sign Up</span>
@@ -317,8 +319,9 @@ export default function DestokeHome() {
 
               <button
                 type="button"
+                onPointerDown={() => setIsModalOpen(true)}
                 onClick={() => setIsModalOpen(true)}
-                className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New Post</span>
@@ -326,7 +329,7 @@ export default function DestokeHome() {
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto p-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="max-w-4xl mx-auto">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
                 <div className="flex items-center gap-1 bg-[#11141C] border border-[#222736] p-1 rounded-lg w-fit">
@@ -338,10 +341,13 @@ export default function DestokeHome() {
                     <button
                       key={tab.id}
                       type="button"
+                      onPointerDown={() =>
+                        setFilter(tab.id as "all" | "job" | "showcase")
+                      }
                       onClick={() =>
                         setFilter(tab.id as "all" | "job" | "showcase")
                       }
-                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${filter === tab.id
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors touch-manipulation cursor-pointer ${filter === tab.id
                           ? "bg-[#171B26] text-slate-100"
                           : "text-slate-400 hover:text-slate-200"
                         }`}
@@ -455,9 +461,10 @@ export default function DestokeHome() {
 
       <button
         type="button"
+        onPointerDown={() => setIsChatListOpen((prev) => !prev)}
         onClick={() => setIsChatListOpen((prev) => !prev)}
         title="Chats & Inbox"
-        className="fixed bottom-4 right-4 z-40 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors"
+        className="fixed bottom-4 right-4 z-30 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors touch-manipulation cursor-pointer"
       >
         <MessageSquare className="w-4 h-4" />
         {unreadCount > 0 && (

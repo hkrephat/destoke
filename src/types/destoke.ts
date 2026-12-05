@@ -11,10 +11,29 @@ export interface PostItem {
     description: string;
     budget?: string;
     timeline?: string;
-    stack: string[];
-    targetRole?: string;
     projectTag?: string;
+    stack: string[];
     isAvailable?: boolean;
+}
+
+export interface ChatMessageItem {
+    id: string;
+    sender: string;
+    role: UserRole;
+    time: string;
+    text: string;
+    isSelf?: boolean;
+}
+
+export interface ChatThreadItem {
+    id: string;
+    name: string;
+    role: UserRole;
+    topic: string;
+    lastMessage: string;
+    lastTime: string;
+    unread: boolean;
+    messages: ChatMessageItem[];
 }
 
 export interface ServerChannel {
@@ -30,34 +49,17 @@ export interface ServerChatMessage {
     role: UserRole;
     timestamp: string;
     content: string;
+    mediaUrl?: string;
+    mediaKind?: "image" | "video";
 }
-
-export interface ChatItemMessage {
-    id: string;
-    sender: string;
-    role: UserRole;
-    time: string;
-    text: string;
-    isSelf?: boolean;
-}
-
-export interface ChatThreadItem {
-    id: string;
-    name: string;
-    role: UserRole;
-    topic: string;
-    unread?: boolean;
-    messages: ChatItemMessage[];
-}
-
-export type MemberStatus = "online" | "voice" | "idle";
 
 export interface ServerMember {
     id: string;
     name: string;
     role: UserRole;
     headline: string;
-    status: MemberStatus;
+    status: "online" | "voice" | "idle";
+    avatarUrl?: string;
     isMuted?: boolean;
     isReported?: boolean;
 }

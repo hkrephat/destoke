@@ -34,6 +34,8 @@ export interface ProfileWorkItem {
     summary: string;
     stack: string[];
     link?: string;
+    mediaUrl?: string;
+    mediaKind?: "image" | "video";
     status: string;
     createdAtLabel: string;
 }
@@ -46,6 +48,7 @@ export interface AuthenticatedProfile {
     headline: string;
     bio: string;
     location: string;
+    avatarUrl: string;
     skills: string[];
     connections: SocialConnections;
     projects: ProfileWorkItem[];
@@ -89,6 +92,11 @@ function parseProjects(raw: unknown): ProfileWorkItem[] {
             summary: typeof item.summary === "string" ? item.summary : "",
             stack: Array.isArray(item.stack) ? item.stack.map(String) : [],
             link: typeof item.link === "string" ? item.link : "",
+            mediaUrl: typeof item.mediaUrl === "string" ? item.mediaUrl : "",
+            mediaKind:
+                item.mediaKind === "image" || item.mediaKind === "video"
+                    ? item.mediaKind
+                    : undefined,
             status: typeof item.status === "string" ? item.status : "Completed",
             createdAtLabel:
                 typeof item.createdAtLabel === "string" ? item.createdAtLabel : "Recent",
@@ -99,6 +107,7 @@ function mapDocToProfile(
     uid: string,
     fallbackEmail: string,
     fallbackName: string,
+    fallbackAvatar: string,
     data: Record<string, unknown>
 ): AuthenticatedProfile {
     return {
@@ -109,6 +118,10 @@ function mapDocToProfile(
         headline: typeof data.headline === "string" ? data.headline : "",
         bio: typeof data.bio === "string" ? data.bio : "",
         location: typeof data.location === "string" ? data.location : "",
+        avatarUrl:
+            typeof data.avatarUrl === "string" && data.avatarUrl.trim()
+                ? data.avatarUrl.trim()
+                : fallbackAvatar,
         skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
         connections: parseConnections(data.connections),
         projects: parseProjects(data.projects),
@@ -126,6 +139,7 @@ async function ensureUserDoc(
         headline?: string;
         bio?: string;
         location?: string;
+        avatarUrl?: string;
         skills?: string[];
         connections?: SocialConnections;
         projects?: ProfileWorkItem[];
@@ -138,6 +152,8 @@ async function ensureUserDoc(
         firebaseUser.displayName ||
         firebaseUser.email?.split("@")[0] ||
         "Member";
+    const fallbackAvatar =
+        overrides?.avatarUrl?.trim() || firebaseUser.photoURL || "";
 
     const userDocRef = doc(db, "users", firebaseUser.uid);
     const snap = await getDoc(userDocRef);
@@ -153,6 +169,12 @@ async function ensureUserDoc(
             overrides?.name?.trim() ||
             (typeof existing.name === "string" && existing.name.trim()) ||
             fallbackName;
+        const resolvedAvatar =
+            overrides?.avatarUrl !== undefined
+                ? overrides.avatarUrl.trim()
+                : typeof existing.avatarUrl === "string" && existing.avatarUrl.trim()
+                    ? existing.avatarUrl.trim()
+                    : fallbackAvatar;
         const resolvedBio =
             overrides?.bio !== undefined
                 ? overrides.bio
@@ -198,21 +220,27 @@ async function ensureUserDoc(
                 ? overrides.needsProfileSetup
                 : Boolean(existing.needsProfileSetup);
 
+        const mergedData = {
+            ...existing,
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || existing.email || "",
+            name: resolvedName,
+            role: resolvedRole,
+            headline: resolvedHeadline,
+            bio: resolvedBio,
+            location: resolvedLocation,
+            avatarUrl: resolvedAvatar,
+            skills: resolvedSkills,
+            connections: resolvedConnections,
+            projects: resolvedProjects,
+            isOpenToWork: resolvedOpenToWork,
+            needsProfileSetup: resolvedNeedsSetup,
+        };
+
         await setDoc(
             userDocRef,
             {
-                uid: firebaseUser.uid,
-                email: firebaseUser.email || existing.email || "",
-                name: resolvedName,
-                role: resolvedRole,
-                headline: resolvedHeadline,
-                bio: resolvedBio,
-                location: resolvedLocation,
-                skills: resolvedSkills,
-                connections: resolvedConnections,
-                projects: resolvedProjects,
-                isOpenToWork: resolvedOpenToWork,
-                needsProfileSetup: resolvedNeedsSetup,
+                ...mergedData,
                 updatedAt: serverTimestamp(),
             },
             { merge: true }
@@ -222,20 +250,8 @@ async function ensureUserDoc(
             firebaseUser.uid,
             firebaseUser.email || "",
             fallbackName,
-            {
-                ...existing,
-                email: firebaseUser.email || existing.email || "",
-                name: resolvedName,
-                role: resolvedRole,
-                headline: resolvedHeadline,
-                bio: resolvedBio,
-                location: resolvedLocation,
-                skills: resolvedSkills,
-                connections: resolvedConnections,
-                projects: resolvedProjects,
-                isOpenToWork: resolvedOpenToWork,
-                needsProfileSetup: resolvedNeedsSetup,
-            }
+            fallbackAvatar,
+            mergedData
         );
     }
 
@@ -243,6 +259,7 @@ async function ensureUserDoc(
     const resolvedHeadline = overrides?.headline?.trim() || "";
     const resolvedBio = overrides?.bio?.trim() || "";
     const resolvedLocation = overrides?.location?.trim() || "";
+    const resolvedAvatar = overrides?.avatarUrl?.trim() || fallbackAvatar;
     const resolvedSkills = overrides?.skills || [];
     const resolvedConnections = overrides?.connections
         ? {
@@ -268,6 +285,7 @@ async function ensureUserDoc(
         headline: resolvedHeadline,
         bio: resolvedBio,
         location: resolvedLocation,
+        avatarUrl: resolvedAvatar,
         skills: resolvedSkills,
         connections: resolvedConnections,
         projects: resolvedProjects,
@@ -283,6 +301,7 @@ async function ensureUserDoc(
         firebaseUser.uid,
         firebaseUser.email || "",
         fallbackName,
+        fallbackAvatar,
         initialPayload
     );
 }
@@ -295,14 +314,18 @@ export async function updateUserProfileData(
         headline: string;
         bio: string;
         location: string;
+        avatarUrl: string;
         skills: string[];
         connections: SocialConnections;
         isOpenToWork: boolean;
     }
 ): Promise<AuthenticatedProfile> {
     const current = auth.currentUser;
-    if (current && updates.name.trim()) {
-        await updateProfile(current, { displayName: updates.name.trim() });
+    if (current) {
+        await updateProfile(current, {
+            displayName: updates.name.trim() || current.displayName || undefined,
+            photoURL: updates.avatarUrl.trim() || current.photoURL || undefined,
+        });
     }
 
     const cleanConnections: SocialConnections = {
@@ -321,6 +344,7 @@ export async function updateUserProfileData(
             headline: updates.headline.trim(),
             bio: updates.bio.trim(),
             location: updates.location.trim(),
+            avatarUrl: updates.avatarUrl.trim(),
             skills: updates.skills,
             connections: cleanConnections,
             isOpenToWork: updates.isOpenToWork,
@@ -337,6 +361,7 @@ export async function updateUserProfileData(
         uid,
         current?.email || "",
         updates.name.trim(),
+        updates.avatarUrl.trim(),
         data
     );
 }
@@ -349,6 +374,8 @@ export async function addUserWorkPost(
         summary: string;
         stack: string[];
         link?: string;
+        mediaUrl?: string;
+        mediaKind?: "image" | "video";
         status: string;
     }
 ): Promise<ProfileWorkItem[]> {
@@ -364,6 +391,8 @@ export async function addUserWorkPost(
         summary: work.summary.trim(),
         stack: work.stack,
         link: work.link?.trim() || "",
+        mediaUrl: work.mediaUrl?.trim() || "",
+        mediaKind: work.mediaKind,
         status: work.status.trim() || "Completed",
         createdAtLabel,
     };
@@ -501,11 +530,13 @@ export function subscribeToAuthProfile(
                     firebaseUser.displayName ||
                     firebaseUser.email?.split("@")[0] ||
                     "Member";
+                const fallbackAvatar = firebaseUser.photoURL || "";
                 onChange(
                     mapDocToProfile(
                         firebaseUser.uid,
                         firebaseUser.email || "",
                         fallbackName,
+                        fallbackAvatar,
                         data
                     )
                 );
@@ -530,6 +561,7 @@ export function subscribeToLiveMembers(
                 name: String(data.name || "Member"),
                 role: (data.role as UserRole) || "DEV",
                 headline: String(data.headline || "Destoke Member"),
+                avatarUrl: typeof data.avatarUrl === "string" ? data.avatarUrl : "",
                 status: "online",
             };
         });

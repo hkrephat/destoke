@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Link2, Sparkles, X } from "lucide-react";
+import { Check, Link2, Sparkles, Upload, X } from "lucide-react";
 import { UserRole } from "@/types/destoke";
 import {
     AuthenticatedProfile,
     SocialConnections,
     updateUserProfileData,
 } from "@/services/authService";
+import { uploadMediaToPcServer } from "@/services/localMediaService";
 
 interface ProfileSetupModalProps {
     isOpen: boolean;
@@ -26,6 +27,7 @@ export function ProfileSetupModal({
     const [role, setRole] = useState<UserRole>("DEV");
     const [headline, setHeadline] = useState("");
     const [location, setLocation] = useState("");
+    const [avatarUrl, setAvatarUrl] = useState("");
     const [bio, setBio] = useState("");
     const [skillsInput, setSkillsInput] = useState("");
     const [github, setGithub] = useState("");
@@ -33,6 +35,7 @@ export function ProfileSetupModal({
     const [linkedin, setLinkedin] = useState("");
     const [website, setWebsite] = useState("");
     const [isOpenToWork, setIsOpenToWork] = useState(true);
+    const [uploadingAvatar, setUploadingAvatar] = useState(false);
     const [saving, setSaving] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -42,6 +45,7 @@ export function ProfileSetupModal({
         setRole(profile.role || "DEV");
         setHeadline(profile.headline || "");
         setLocation(profile.location || "");
+        setAvatarUrl(profile.avatarUrl || "");
         setBio(profile.bio || "");
         setSkillsInput(profile.skills.join(", "));
         setGithub(profile.connections?.github || "");
@@ -52,6 +56,31 @@ export function ProfileSetupModal({
     }, [profile]);
 
     if (!isOpen || !profile) return null;
+
+    const handleAvatarFileChange = async (
+        e: React.ChangeEvent<HTMLInputElement>
+    ) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setUploadingAvatar(true);
+        setErrorMsg(null);
+        try {
+            const uploaded = await uploadMediaToPcServer(file);
+            if (uploaded.kind !== "image") {
+                setErrorMsg("Please choose an image file for your profile picture.");
+                return;
+            }
+            setAvatarUrl(uploaded.url);
+        } catch (err) {
+            const msg =
+                err instanceof Error ? err.message : "Failed to upload avatar.";
+            setErrorMsg(msg);
+        } finally {
+            setUploadingAvatar(false);
+            e.target.value = "";
+        }
+    };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -82,6 +111,7 @@ export function ProfileSetupModal({
                 headline,
                 bio,
                 location,
+                avatarUrl,
                 skills,
                 connections,
                 isOpenToWork,
@@ -97,6 +127,13 @@ export function ProfileSetupModal({
             setSaving(false);
         }
     };
+
+    const initials = (name || "ME")
+        .split(" ")
+        .map((part) => part[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
 
     return (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
@@ -119,10 +156,41 @@ export function ProfileSetupModal({
                     onSubmit={handleSubmit}
                     className="p-5 space-y-3.5 overflow-y-auto"
                 >
-                    <p className="text-xs text-slate-400">
-                        Connected as <span className="text-slate-200">{profile.email}</span>.
-                        Customize your profile details and social links.
-                    </p>
+                    {/* Profile Picture Upload */}
+                    <div className="flex items-center gap-3.5 rounded-xl bg-[#0A0C10] border border-[#222736] p-3">
+                        {avatarUrl ? (
+                            <img
+                                src={avatarUrl}
+                                alt={name || "Profile picture"}
+                                className="w-12 h-12 rounded-xl object-cover border border-[#222736] shrink-0"
+                            />
+                        ) : (
+                            <div className="w-12 h-12 rounded-xl bg-[#171B26] border border-[#222736] flex items-center justify-center font-mono text-sm font-bold text-slate-100 shrink-0">
+                                {initials}
+                            </div>
+                        )}
+
+                        <div className="flex-1 min-w-0">
+                            <div className="text-xs font-medium text-slate-100">
+                                Profile Picture
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                                {avatarUrl || "Upload from your PC local server"}
+                            </div>
+                        </div>
+
+                        <label className="px-3 py-1.5 rounded-lg bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-xs font-medium text-indigo-300 flex items-center gap-1.5 cursor-pointer shrink-0">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{uploadingAvatar ? "Uploading..." : "Upload Photo"}</span>
+                            <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleAvatarFileChange}
+                                disabled={uploadingAvatar}
+                                className="hidden"
+                            />
+                        </label>
+                    </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -296,7 +364,7 @@ export function ProfileSetupModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={saving}
+                            disabled={saving || uploadingAvatar}
                             className="px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5"
                         >
                             <Check className="w-3.5 h-3.5" />
