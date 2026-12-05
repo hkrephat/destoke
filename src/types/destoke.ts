@@ -1,5 +1,18 @@
 export type UserRole = "DEV" | "DESIGNER" | "CLIENT";
 
+export type ServerPurpose = "DEV" | "DESIGN" | "FOUNDER" | "COMMUNITY";
+
+export interface CustomServer {
+    id: string;
+    name: string;
+    purpose: ServerPurpose;
+    description: string;
+    visibility: "public" | "private";
+    ownerId: string;
+    ownerName: string;
+    channels: ServerChannel[];
+}
+
 export interface PostItem {
     id: string;
     type: "job" | "showcase";

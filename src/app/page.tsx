@@ -1,9 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LogIn, LogOut, MessageSquare, Plus, Search, UserPlus } from "lucide-react";
+import { MessageSquare, Plus, Search } from "lucide-react";
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  Timestamp,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase";
 import { ChatThreadItem, PostItem, ServerMember, UserRole } from "@/types/destoke";
 import { ServerRail } from "@/components/layout/ServerRail";
+import { ProfileMenuDropdown } from "@/components/layout/ProfileMenuDropdown";
 import { FeedCard } from "@/components/feed/FeedCard";
 import { CreatePostModal } from "@/components/feed/CreatePostModal";
 import { ApplyModal } from "@/components/feed/ApplyModal";
@@ -24,36 +35,16 @@ import {
   subscribeToThreads,
 } from "@/services/realtimeChatService";
 
-const INITIAL_POSTS: PostItem[] = [
-  {
-    id: "1",
-    type: "job",
-    author: "Alex Morgan",
-    headline: "Founder at Launchlab",
-    role: "CLIENT",
-    timeAgo: "2h ago",
-    title: "Build an MVP that makes local shopping effortless",
-    description:
-      "Looking for a Flutter developer to bring a local marketplace to life. Core flows include authentication, product discovery, and a simple checkout. Figma designs are ready.",
-    budget: "$800 • Fixed",
-    timeline: "2-3 weeks",
-    stack: ["Flutter", "Firebase", "Figma"],
-  },
-  {
-    id: "2",
-    type: "showcase",
-    author: "Maya Chen",
-    headline: "Product Designer",
-    role: "DESIGNER",
-    timeAgo: "4h ago",
-    title: "A little less noise. A lot more clarity.",
-    description:
-      "Meet Orbit — a dark-first finance dashboard system built with 8px grid tokens and clean data visualization.",
-    projectTag: "Orbit / Fintech",
-    stack: ["Figma", "Design System"],
-    isAvailable: true,
-  },
-];
+function formatTimeAgo(ts?: Timestamp | null): string {
+  if (!ts) return "Just now";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts.toMillis()) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
 
 export default function DestokeHome() {
   const [activeNav, setActiveNav] = useState("feed");
@@ -72,8 +63,8 @@ export default function DestokeHome() {
   );
 
   const [filter, setFilter] = useState<"all" | "job" | "showcase">("all");
-  const [query, setQuery] = useState("");
-  const [posts, setPosts] = useState<PostItem[]>(INITIAL_POSTS);
+  const [queryText, setQueryText] = useState("");
+  const [posts, setPosts] = useState<PostItem[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
   const [appliedPostIds, setAppliedPostIds] = useState<string[]>([]);
@@ -96,6 +87,33 @@ export default function DestokeHome() {
     });
     return () => unsubAuth();
   }, []);
+
+  useEffect(() => {
+    const q = query(collection(db, "posts"), orderBy("createdAt", "desc"));
+    const unsubPosts = onSnapshot(q, (snapshot) => {
+      const livePosts: PostItem[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: docSnap.id,
+          type: d.type === "showcase" ? "showcase" : "job",
+          author: String(d.author || currentUser?.name || "Member"),
+          headline: String(d.headline || "Destoke Member"),
+          role: (d.role as UserRole) || "DEV",
+          timeAgo: formatTimeAgo((d.createdAt as Timestamp | undefined) ?? null),
+          title: String(d.title || ""),
+          description: String(d.description || ""),
+          budget: typeof d.budget === "string" ? d.budget : undefined,
+          timeline: typeof d.timeline === "string" ? d.timeline : undefined,
+          projectTag:
+            typeof d.projectTag === "string" ? d.projectTag : undefined,
+          stack: Array.isArray(d.stack) ? d.stack.map(String) : [],
+          isAvailable: Boolean(d.isAvailable),
+        };
+      });
+      setPosts(livePosts);
+    });
+    return () => unsubPosts();
+  }, [currentUser?.name]);
 
   useEffect(() => {
     const unsubscribe = subscribeToThreads((liveThreads) => {
@@ -131,8 +149,26 @@ export default function DestokeHome() {
     await logoutUser();
   };
 
-  const handleAddPost = (newPost: PostItem) => {
+  const handleAddPost = async (newPost: PostItem) => {
     setPosts((prev) => [newPost, ...prev]);
+    try {
+      await addDoc(collection(db, "posts"), {
+        type: newPost.type,
+        author: currentUser?.name || newPost.author,
+        headline: currentUser?.headline || newPost.headline,
+        role: currentUser?.role || newPost.role,
+        title: newPost.title,
+        description: newPost.description,
+        budget: newPost.budget || "",
+        timeline: newPost.timeline || "",
+        projectTag: newPost.projectTag || "",
+        stack: newPost.stack,
+        isAvailable: Boolean(newPost.isAvailable),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // keep local post if offline
+    }
   };
 
   const handleApplicationSubmit = async (payload: {
@@ -253,20 +289,25 @@ export default function DestokeHome() {
     const matchesNav = activeNav !== "jobs" || p.type === "job";
     const matchesTab = filter === "all" || p.type === filter;
     const matchesQuery =
-      p.title.toLowerCase().includes(query.toLowerCase()) ||
-      p.stack.some((s) => s.toLowerCase().includes(query.toLowerCase()));
+      p.title.toLowerCase().includes(queryText.toLowerCase()) ||
+      p.stack.some((s) => s.toLowerCase().includes(queryText.toLowerCase()));
     return matchesNav && matchesTab && matchesQuery;
   });
 
   const unreadCount = threads.filter((t) => t.unread).length;
 
   return (
-    <div className="min-h-dvh w-full bg-[#0A0C10] text-slate-100 flex overflow-x-hidden">
-      <ServerRail activeNav={activeNav} onSelectNav={setActiveNav} />
+    <div className="h-screen w-full bg-[#0A0C10] text-slate-100 flex overflow-hidden">
+      <ServerRail
+        activeNav={activeNav}
+        onSelectNav={setActiveNav}
+        userName={currentUser?.name}
+        userAvatarUrl={currentUser?.avatarUrl}
+      />
 
       {isFeedMode && (
-        <main className="flex-1 flex flex-col min-w-0">
-          <header className="h-12 px-4 sm:px-6 border-b border-[#222736] flex items-center justify-between gap-2 shrink-0 relative z-10">
+        <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <header className="h-12 px-4 sm:px-6 border-b border-[#222736] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 text-xs min-w-0">
               <span className="text-slate-500 truncate">Destoke</span>
               <span className="text-slate-600">/</span>
@@ -275,57 +316,30 @@ export default function DestokeHome() {
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {currentUser ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setActiveNav("profile")}
-                    className="text-xs text-slate-300 hover:text-white hidden sm:inline cursor-pointer"
-                  >
-                    {currentUser.name}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Log Out</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onPointerDown={() => openAuth("login")}
-                    onClick={() => openAuth("login")}
-                    className="px-2.5 py-1.5 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Log In</span>
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={() => openAuth("signup")}
-                    onClick={() => openAuth("signup")}
-                    className="px-2.5 py-1.5 rounded-md bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>Sign Up</span>
-                  </button>
-                </>
-              )}
-
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onPointerDown={() => setIsModalOpen(true)}
                 onClick={() => setIsModalOpen(true)}
-                className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors touch-manipulation cursor-pointer"
+                className="px-3 py-1.5 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New Post</span>
               </button>
+
+              <ProfileMenuDropdown
+                profile={currentUser}
+                unreadCount={unreadCount}
+                onOpenProfile={() => setActiveNav("profile")}
+                onEditProfile={() =>
+                  requireAuth(() => setSetupModalOpen(true), "login")
+                }
+                onQuickPostWork={() =>
+                  requireAuth(() => setActiveNav("profile"), "login")
+                }
+                onToggleInbox={() => setIsChatListOpen((prev) => !prev)}
+                onOpenAuth={openAuth}
+                onLogout={handleLogout}
+              />
             </div>
           </header>
 
@@ -341,13 +355,10 @@ export default function DestokeHome() {
                     <button
                       key={tab.id}
                       type="button"
-                      onPointerDown={() =>
-                        setFilter(tab.id as "all" | "job" | "showcase")
-                      }
                       onClick={() =>
                         setFilter(tab.id as "all" | "job" | "showcase")
                       }
-                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors touch-manipulation cursor-pointer ${filter === tab.id
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${filter === tab.id
                           ? "bg-[#171B26] text-slate-100"
                           : "text-slate-400 hover:text-slate-200"
                         }`}
@@ -361,8 +372,8 @@ export default function DestokeHome() {
                   <Search className="w-3.5 h-3.5 text-slate-500" />
                   <input
                     type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    value={queryText}
+                    onChange={(e) => setQueryText(e.target.value)}
                     placeholder="Search stack or title..."
                     className="bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none w-full"
                   />
@@ -381,7 +392,7 @@ export default function DestokeHome() {
                   ))
                 ) : (
                   <div className="rounded-xl bg-[#11141C] border border-[#222736] p-8 text-center text-xs text-slate-400">
-                    No posts match your current filter or search.
+                    No posts yet. Click &ldquo;New Post&rdquo; to publish the first job or showcase.
                   </div>
                 )}
               </div>
@@ -461,10 +472,9 @@ export default function DestokeHome() {
 
       <button
         type="button"
-        onPointerDown={() => setIsChatListOpen((prev) => !prev)}
         onClick={() => setIsChatListOpen((prev) => !prev)}
         title="Chats & Inbox"
-        className="fixed bottom-4 right-4 z-30 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors touch-manipulation cursor-pointer"
+        className="fixed bottom-4 right-4 z-30 w-10 h-10 rounded-lg bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 flex items-center justify-center shadow-lg transition-colors cursor-pointer"
       >
         <MessageSquare className="w-4 h-4" />
         {unreadCount > 0 && (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
     Briefcase,
     Code2,
@@ -14,6 +14,7 @@ import {
     Plus,
     Sparkles,
     Trash2,
+    Upload,
     UserPlus,
 } from "lucide-react";
 import { RoleBadge } from "@/components/shared/RoleBadge";
@@ -23,6 +24,7 @@ import {
     ProfileWorkItem,
     removeUserWorkPost,
 } from "@/services/authService";
+import { uploadMediaToPcServer } from "@/services/localMediaService";
 
 interface ProfileBentoViewProps {
     profile: AuthenticatedProfile | null;
@@ -50,14 +52,24 @@ export function ProfileBentoView({
     onOpenAuth,
     onProfileUpdated,
 }: ProfileBentoViewProps) {
+    const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
     const [isAddingWork, setIsAddingWork] = useState(false);
     const [workTitle, setWorkTitle] = useState("");
     const [workSummary, setWorkSummary] = useState("");
     const [workStack, setWorkStack] = useState("");
     const [workLink, setWorkLink] = useState("");
     const [workStatus, setWorkStatus] = useState("Shipped");
+    const [workMediaUrl, setWorkMediaUrl] = useState("");
+    const [workMediaKind, setWorkMediaKind] = useState<
+        "image" | "video" | undefined
+    >(undefined);
+    const [uploadingWorkMedia, setUploadingWorkMedia] = useState(false);
     const [submittingWork, setSubmittingWork] = useState(false);
     const [workError, setWorkError] = useState<string | null>(null);
+
+    useEffect(() => {
+        setAvatarLoadFailed(false);
+    }, [profile?.avatarUrl]);
 
     if (!profile) {
         return (
@@ -83,7 +95,7 @@ export function ProfileBentoView({
                             <button
                                 type="button"
                                 onClick={() => onOpenAuth("login")}
-                                className="px-3.5 py-2 rounded-lg bg-[#171B26] hover:bg-[#1E2433] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5"
+                                className="px-3.5 py-2 rounded-lg bg-[#171B26] hover:bg-[#1E2433] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                             >
                                 <LogIn className="w-3.5 h-3.5" />
                                 <span>Log In</span>
@@ -91,7 +103,7 @@ export function ProfileBentoView({
                             <button
                                 type="button"
                                 onClick={() => onOpenAuth("signup")}
-                                className="px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5"
+                                className="px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                             >
                                 <UserPlus className="w-3.5 h-3.5" />
                                 <span>Sign Up with Google</span>
@@ -109,6 +121,8 @@ export function ProfileBentoView({
         .join("")
         .slice(0, 2)
         .toUpperCase();
+
+    const hasValidAvatar = Boolean(profile.avatarUrl?.trim()) && !avatarLoadFailed;
 
     const connectionItems = [
         {
@@ -152,6 +166,28 @@ export function ProfileBentoView({
 
     const workItems: ProfileWorkItem[] = profile.projects || [];
 
+    const handleWorkMediaUpload = async (
+        e: React.ChangeEvent<HTMLInputElement>
+    ) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setUploadingWorkMedia(true);
+        setWorkError(null);
+        try {
+            const uploaded = await uploadMediaToPcServer(file);
+            setWorkMediaUrl(uploaded.url);
+            setWorkMediaKind(uploaded.kind);
+        } catch (err) {
+            const msg =
+                err instanceof Error ? err.message : "Failed to upload media.";
+            setWorkError(msg);
+        } finally {
+            setUploadingWorkMedia(false);
+            e.target.value = "";
+        }
+    };
+
     const handleCreateWork = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!workTitle.trim() || !workSummary.trim()) {
@@ -173,6 +209,8 @@ export function ProfileBentoView({
                 summary: workSummary,
                 stack,
                 link: workLink,
+                mediaUrl: workMediaUrl,
+                mediaKind: workMediaKind,
                 status: workStatus,
             });
 
@@ -185,6 +223,8 @@ export function ProfileBentoView({
             setWorkSummary("");
             setWorkStack("");
             setWorkLink("");
+            setWorkMediaUrl("");
+            setWorkMediaKind(undefined);
             setWorkStatus("Shipped");
             setIsAddingWork(false);
         } catch (err) {
@@ -226,7 +266,7 @@ export function ProfileBentoView({
                     <button
                         type="button"
                         onClick={() => setIsAddingWork((v) => !v)}
-                        className="px-3 py-1 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                        className="px-3 py-1 rounded-md bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Post Work</span>
@@ -234,7 +274,7 @@ export function ProfileBentoView({
                     <button
                         type="button"
                         onClick={onEditProfile}
-                        className="px-3 py-1 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                        className="px-3 py-1 rounded-md bg-[#11141C] hover:bg-[#171B26] border border-[#222736] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Edit Profile</span>
@@ -248,9 +288,19 @@ export function ProfileBentoView({
                         <div className="lg:col-span-2 rounded-xl bg-[#11141C] border border-[#222736] p-5 flex flex-col justify-between">
                             <div className="flex items-start justify-between gap-4">
                                 <div className="flex items-center gap-3.5 min-w-0">
-                                    <div className="w-12 h-12 rounded-xl bg-[#171B26] border border-[#222736] flex items-center justify-center font-mono text-sm font-bold text-slate-100 shrink-0">
-                                        {initials || "ME"}
+                                    <div className="w-14 h-14 rounded-xl bg-[#171B26] border border-[#222736] overflow-hidden flex items-center justify-center font-mono text-sm font-bold text-slate-100 shrink-0">
+                                        {hasValidAvatar ? (
+                                            <img
+                                                src={profile.avatarUrl}
+                                                alt={profile.name}
+                                                onError={() => setAvatarLoadFailed(true)}
+                                                className="w-full h-full object-cover"
+                                            />
+                                        ) : (
+                                            <span>{initials || "ME"}</span>
+                                        )}
                                     </div>
+
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2">
                                             <h1 className="text-base font-semibold text-slate-100 truncate">
@@ -341,7 +391,7 @@ export function ProfileBentoView({
                                     <button
                                         type="button"
                                         onClick={onEditProfile}
-                                        className="text-[11px] text-indigo-300 hover:underline"
+                                        className="text-[11px] text-indigo-300 hover:underline cursor-pointer"
                                     >
                                         Manage
                                     </button>
@@ -382,7 +432,6 @@ export function ProfileBentoView({
                         </div>
                     </div>
 
-                    {/* Member Work Posts Section */}
                     <section className="rounded-xl bg-[#11141C] border border-[#222736] p-5 space-y-4">
                         <div className="flex items-center justify-between gap-3">
                             <div className="flex items-center gap-2">
@@ -395,7 +444,7 @@ export function ProfileBentoView({
                             <button
                                 type="button"
                                 onClick={() => setIsAddingWork((v) => !v)}
-                                className="px-3 py-1.5 rounded-lg bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-xs font-medium text-indigo-300 flex items-center gap-1.5"
+                                className="px-3 py-1.5 rounded-lg bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-xs font-medium text-indigo-300 flex items-center gap-1.5 cursor-pointer"
                             >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span>{isAddingWork ? "Close Form" : "Add Work Post"}</span>
@@ -478,6 +527,45 @@ export function ProfileBentoView({
                                     </div>
                                 </div>
 
+                                <div className="flex items-center justify-between gap-3 rounded-lg bg-[#11141C] border border-[#222736] px-3 py-2">
+                                    <div className="min-w-0">
+                                        <div className="text-xs text-slate-200">
+                                            Attach Image or Video Demo
+                                        </div>
+                                        <div className="text-[11px] font-mono text-slate-500 truncate">
+                                            {workMediaUrl || "Saved to your PC local uploads folder"}
+                                        </div>
+                                    </div>
+                                    <label className="px-3 py-1.5 rounded-md bg-[#171B26] hover:bg-[#1F2534] border border-[#222736] text-xs font-medium text-indigo-300 flex items-center gap-1.5 cursor-pointer shrink-0">
+                                        <Upload className="w-3.5 h-3.5" />
+                                        <span>
+                                            {uploadingWorkMedia ? "Uploading..." : "Upload Media"}
+                                        </span>
+                                        <input
+                                            type="file"
+                                            accept="image/*,video/*"
+                                            onChange={handleWorkMediaUpload}
+                                            disabled={uploadingWorkMedia}
+                                            className="hidden"
+                                        />
+                                    </label>
+                                </div>
+
+                                {workMediaUrl && workMediaKind === "image" && (
+                                    <img
+                                        src={workMediaUrl}
+                                        alt={workTitle || "Work preview"}
+                                        className="max-h-48 rounded-lg border border-[#222736] object-cover"
+                                    />
+                                )}
+                                {workMediaUrl && workMediaKind === "video" && (
+                                    <video
+                                        src={workMediaUrl}
+                                        controls
+                                        className="max-h-48 rounded-lg border border-[#222736]"
+                                    />
+                                )}
+
                                 {workError && (
                                     <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-300">
                                         {workError}
@@ -488,14 +576,14 @@ export function ProfileBentoView({
                                     <button
                                         type="button"
                                         onClick={() => setIsAddingWork(false)}
-                                        className="px-3 py-1.5 rounded-lg bg-[#171B26] text-slate-300 text-xs font-medium"
+                                        className="px-3 py-1.5 rounded-lg bg-[#171B26] text-slate-300 text-xs font-medium cursor-pointer"
                                     >
                                         Cancel
                                     </button>
                                     <button
                                         type="submit"
-                                        disabled={submittingWork}
-                                        className="px-4 py-1.5 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-50 text-white text-xs font-medium"
+                                        disabled={submittingWork || uploadingWorkMedia}
+                                        className="px-4 py-1.5 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
                                     >
                                         {submittingWork ? "Posting..." : "Publish Work"}
                                     </button>
@@ -525,7 +613,7 @@ export function ProfileBentoView({
                                                             type="button"
                                                             onClick={() => void handleDeleteWork(work.id)}
                                                             title="Remove work post"
-                                                            className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-[#171B26]"
+                                                            className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-[#171B26] cursor-pointer"
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />
                                                         </button>
@@ -535,6 +623,21 @@ export function ProfileBentoView({
                                                 <p className="text-xs text-slate-300 leading-relaxed mt-2">
                                                     {work.summary}
                                                 </p>
+
+                                                {work.mediaUrl && work.mediaKind === "image" && (
+                                                    <img
+                                                        src={work.mediaUrl}
+                                                        alt={work.title}
+                                                        className="mt-3 w-full max-h-48 rounded-lg border border-[#222736] object-cover"
+                                                    />
+                                                )}
+                                                {work.mediaUrl && work.mediaKind === "video" && (
+                                                    <video
+                                                        src={work.mediaUrl}
+                                                        controls
+                                                        className="mt-3 w-full max-h-48 rounded-lg border border-[#222736]"
+                                                    />
+                                                )}
                                             </div>
 
                                             <div className="space-y-2.5 pt-2 border-t border-[#222736]">
